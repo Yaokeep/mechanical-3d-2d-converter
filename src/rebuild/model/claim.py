@@ -31,10 +31,16 @@ class Tier(IntEnum):
 
     GUESS = 0       # 兜底启发式 —— 一律进"待确认"
     PRIOR = 1       # 按标准/先验推测（标准值吸附：实测 7.94 → R8）
-    PROJECTION = 2  # 由跨视图对应 + 投影射线得出
-    DERIVED = 3     # 由约束求解得出（尺寸链闭合推出未标尺寸）
-    CONVENTION = 4  # 按制图约定推出（中心线⇒轴线、HATCH⇒被剖到）
-    ANNOTATED = 5   # 图上明标（尺寸文字 / DIMENSION 实体）—— 最可信
+    #: **用户在生成前给的 brief**。它是图纸之外的独立证据源，不是猜测：
+    #: 优先级按 CLAUDE.md 的约定 —— 图上标注/剖面 HATCH > 投影读数 >
+    #: 用户 brief > 默认猜测。故 USER 低于 PROJECTION、高于 PRIOR。
+    #: 带 USER 级 Claim 的特征**不算"纯猜"**（`Claim.has_basis`），
+    #: 但也不到"可据此下结论"（`is_trusted` 仍要 CONVENTION 以上）。
+    USER = 2
+    PROJECTION = 3  # 由跨视图对应 + 投影射线得出
+    DERIVED = 4     # 由约束求解得出（尺寸链闭合推出未标尺寸）
+    CONVENTION = 5  # 按制图约定推出（中心线⇒轴线、HATCH⇒被剖到）
+    ANNOTATED = 6   # 图上明标（尺寸文字 / DIMENSION 实体）—— 最可信
 
 
 #: 报告用的中文标签（report.py 消费）
@@ -43,12 +49,15 @@ TIER_LABEL: dict[Tier, str] = {
     Tier.CONVENTION: "制图约定",
     Tier.DERIVED: "约束求解",
     Tier.PROJECTION: "投影对应",
+    Tier.USER: "用户 brief",
     Tier.PRIOR: "标准先验",
     Tier.GUESS: "推测",
 }
 
-#: 无需证据即可成立的 tier（其余 tier 必须带 evidence，见 __post_init__）
-_TIERS_WITHOUT_EVIDENCE = frozenset({Tier.PRIOR, Tier.GUESS})
+#: 无需证据即可成立的 tier（其余 tier 必须带 evidence，见 __post_init__）。
+#: USER 的依据是**用户输入本身**（brief 文件），不是 DXF 图元 handle，
+#: 故它的 `evidence` 允许为空 —— 但 `has_basis` 仍为真。
+_TIERS_WITHOUT_EVIDENCE = frozenset({Tier.PRIOR, Tier.GUESS, Tier.USER})
 
 
 @dataclass(frozen=True)
@@ -101,8 +110,21 @@ class Claim(Generic[T]):
 
     @property
     def is_guessed(self) -> bool:
-        """是否属于"我猜的"—— 一律要报给用户。"""
+        """是否属于"我猜的"—— 一律要报给用户。
+
+        USER（用户 brief）**不算猜**：它是外部输入，不是启发式兜底。
+        优先级仍是 `PROJECTION > USER > PRIOR`（见 `Tier`）。
+        """
         return self.tier <= Tier.PRIOR
+
+    @property
+    def has_basis(self) -> bool:
+        """是否带依据 —— DXF 图元 handle **或**用户 brief。
+
+        `evidence` 为空不等于"纯猜"：USER 级 Claim 的依据是 brief 文件本身，
+        只是没有可指认的 DXF handle（`unresolved_features` 用这条判据）。
+        """
+        return bool(self.evidence) or self.tier == Tier.USER
 
     # ---- 精化 ----
 

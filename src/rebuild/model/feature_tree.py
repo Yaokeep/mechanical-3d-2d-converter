@@ -154,7 +154,8 @@ class Part:
             claims = [f.type, *f.params.values(), f.placement]
             if f.axis is not None:
                 claims.append(f.axis)
-            if any((not c.is_settled) or c.is_guessed or not c.evidence for c in claims):
+            if any((not c.is_settled) or c.is_guessed or not c.has_basis
+                   for c in claims):
                 out.append(f)
         return out
 

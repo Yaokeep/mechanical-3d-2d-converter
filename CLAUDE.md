@@ -2,12 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-<!-- 最后同步：2026-11-03 事实复核（正文已含 v0.6.26~v0.6.50 内容；tag 仍 v0.6.25，
+<!-- 最后同步：2026-11-03 事实复核（正文已含 v0.6.26~v0.6.51 内容；tag 仍 v0.6.25，
      tag 落后 HEAD 的提交数见"版本号同步"节、流水见 CHANGELOG「发版簿记」）。本轮复核：
-     selftest 实测 540 项、OCC 验收表 9 绿（均为 2026-11-03 实跑通过；bracket 三视图
+     selftest 实测 570 项、OCC 验收表 9 绿（均为 2026-11-03 实跑通过；bracket 三视图
      191,978.6 / 剖面图 192,198.9 / PF60K 261,940.5）、YZYX 8,542,952.73
      （v0.6.49 吸附效应 −0.017%，探针 27/27）、盲测 D79307/IMU 命中；CHANGELOG 覆盖
-     范围已到 v0.6.50。其余事实复核项（ruff 158 告警、环境表/PyQt6 缺失/tests 空/
+     范围已到 v0.6.51（brief 通道，selftest 570 项）。其余事实复核项（ruff 158 告警、环境表/PyQt6 缺失/tests 空/
      CAD 24+27 个 .bas）沿用 2026-10-18 实测；根目录 `_*.py` 已于 2026-11-03 复测为 785。 -->
 
 ## 项目概述
@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   `src/core/reconstruction/` 已判定过时，**不要填它的 TODO**。
 - **生产可用 = 根目录独立脚本**（`dxf_to_3d_general.py` / `dxf_to_sw_features.py` / `model_to_drawing.py` 等）。
   `src/gui` 与 `src/core/`（除 `sw_automation`）是 GUI 骨架，且三个环境均无 PyQt6，`python main.py` 起不来。
-- **改动后必跑**：`python -m src.rebuild.selftest`（540 项）→ `$PY run_rebuild_acceptance.py`（OCC 表 9 绿）
+- **改动后必跑**：`python -m src.rebuild.selftest`（570 项）→ `$PY run_rebuild_acceptance.py`（OCC 表 9 绿）
   → 涉 SW 发射再加 `--sw` 表；无基准靶子跑 `$PY yz_accept.py`。`$PY` 定义见下方命令区。
 - **当前主线**：内部结构通道已落地（v0.6.45 剖视三刀 + v0.6.46 剖面材料通道——20180425
   气缸前盖 A—A 读出 10 段阶梯孔/交叉孔）；v0.6.47 补上**孔口切穿**（`_open_ends`）
@@ -36,7 +36,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   用最终空腔复检每个盲孔端点——孔口搭在**后切**邻腔圆柱面上时第一遍看不到空腔，
   平端面刀留楔形，实测 #19 1.22 / #39 2.54mm；上限 1.0→3.0、外环采样 0.95r→0.999r；
   尺寸标注锚定的孔口（`dim_span`）只做基础 0.1 防静默错，防削掉 Ø42↔Ø70 真实台阶面
-  1358.75mm³）。下一步：20180425 残余多料里**无圆边界作证**的
+  1358.75mm³）。v0.6.51 **用户 brief 通道**（`evidence/brief.py` +
+  `features/brief_apply.py` + `--brief`）：用户提前用 JSON/YAML/纯文本描述
+  零件特征，落成 `Tier.USER` 级 Claim（低于图纸硬读数、高于先验；冲突报
+  `BRIEF_CONFLICT` 拦路，不覆盖）；三种落法 = 改既有参数 / 借圆提示或位置
+  新建 / dismiss 关键词消解疑问；20180425 拦路 50→0，4×Ø17 通钻修正为
+  深 2 沉孔（+15,833.63 = 4×π×42×30），体积 435,567.32、残余差异为 0。
+  下一步：20180425 残余多料里**无圆边界作证**的
   端面凹面（图纸底部左侧 1mm 深），以及特征角色剩余项（槽 vs 凸台）。优先级以
   `docs/GENERALIZATION_20261017.md` 为准，不以 YZYX 的 HLR 分数为准。
 - **验收判据**：体积吻合不算过——必须实际生成模型，并用视觉链（`_render_dxf.py` / `_make_viewer.py` /
@@ -375,7 +381,7 @@ resources/styles/ (QSS 主题：light_theme.qss / dark_theme.qss)
 99.5%+ 时局部可见缺陷仍零命中（bracket 三缺陷、YZYX 五处标记全靠目视）——
 历史缺陷已转成自动断言，**每次修复的例行检查序列**：
 
-1. `python -m src.rebuild.selftest` — 540 项
+1. `python -m src.rebuild.selftest` — 570 项
 2. `PYTHONIOENCODING=utf-8 $PY run_rebuild_acceptance.py` — 9 绿 + 体积/bbox
    阈值判红（0.5%/1mm，仅 expect=="ok"）+ bracket 缺陷盒·点断言（PROBES 表：
    三缺陷盒 + 凸台右弧两盒 + 3 点分类；gold/shift 2026-10-11 定标实测，
@@ -561,6 +567,14 @@ box_probe**——否则整包 import 绑死在 cad-occt。阶段 0~7 已全部�
   `bind_section_depths` 处理展开剖（u 轴不对应模型轴 ⇒ 视图系扫材料 + 方向投票）；
   `face_steps.py` 端面台阶裁决（沉台/凸台）；`_open_ends`/`_taper_of` 孔口切穿与锥孔。
   20180425 A—A 当前 多料 224 / 缺料 2 / IoU 0.9701、体积 419,733.70。
+- **用户 brief 通道**（v0.6.51）：`evidence/brief.py`（JSON/YAML/纯文本 + 中文键
+  别名）→ `features/brief_apply.py`。`Tier.USER` 低于图纸硬读数、高于先验；
+  冲突报 `BRIEF_CONFLICT`（拦路，保留图纸值）。落法：改既有参数 / 借图上同半径
+  圆提示或 brief 位置新建 / `dismiss` 关键词消解疑问。`apply_brief` 在识别通道后、
+  solve 前；`confirm_brief` 在 solve 后撤标准值备选。brief 改判的盲孔由
+  `bind_axial_positions` 补 `derived:brief_blind_mouth` 孔口；图纸自读盲孔仍拦路。
+  20180425：拦路 50→0、4×Ø17 通钻→深 2 沉孔、体积 419,733.70→435,567.32
+  （差异恰为 4×π×42×30）、与基线交集 100%/缺失 0。示例 `CAD/briefs/20180425.yaml`。
 - **发射器卫生**：`occ_builder._fuse` 体积护栏（近共面 Fuse 静默丢整块材料，fuzzy
   1e-6/1e-5 复算）；`_break_tangency`/`_reopen_hole_mouths` 用最终空腔复检盲孔端点
   （`_BREAK_MAX=3.0`、外环 0.999r；`dim_span` 锚定的孔口只做 0.1，防削真实台阶面
@@ -601,12 +615,18 @@ revolve/height_zones/roundovers/side_channels/side_recess/axis_revolve/tower_cav
 callouts/inner_profiles/openings/section_bore/face_steps/material；`verify/` compare/
 coverage/gate/step_probe/box_probe；`emit/` occ_builder/sw_builder；`report.py`/
 `inspect.py`/`rebuild.py`/**`pipeline.py`（唯一入口 `pipeline.rebuild(dxf,
-step=|sldprt=|sw=|force=)`）**/`selftest.py`/`verify_legacy.py`。
+step=|sldprt=|sw=|force=|brief=)`）**/`selftest.py`/`verify_legacy.py`；
+brief 通道 = `evidence/brief.py` + `features/brief_apply.py`。
 
 ```bash
 python -m src.rebuild.inspect <dxf> [--json|--texts|--dims|--views|--explain HANDLE]
 python -m src.rebuild.rebuild <dxf> [--step PATH] [--sldprt PATH|--sw] [--force] [--json]
-python -m src.rebuild.selftest       # 540 项；退出码 0 = 全过（项目无 pytest）
+python -m src.rebuild.rebuild <dxf> --brief CAD/briefs/20180425.yaml --step out.step
+                                     # 用户描述（JSON/YAML/纯文本）；USER 级证据，
+                                     # 与图纸硬读数冲突报 BRIEF_CONFLICT 拦路
+                                     # ⚠ cad-occt 无 PyYAML：YAML 先用默认 python
+                                     # 转 JSON（load_brief→as_dict），或直接写 JSON
+python -m src.rebuild.selftest       # 570 项；退出码 0 = 全过（项目无 pytest）
 PY=/c/Users/yaoshuo/miniconda3/envs/cad-occt/python.exe
 PYTHONIOENCODING=utf-8 $PY -m src.rebuild.verify_legacy <图纸.dxf> <模型.step> [--json]
 ```

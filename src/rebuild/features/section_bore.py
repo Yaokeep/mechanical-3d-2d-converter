@@ -69,6 +69,7 @@ TAPER_MAX]、沿轴单调、无单步跳变（台阶不是锥）⇒ 记 `taper`�
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from ..evidence.model import Role, ViewType
@@ -77,6 +78,7 @@ from ..model.feature_tree import Feature, FeatureType
 from ..model.geom import Axis3, Point3, Vector3
 from ..model.geom2d import Arc2, Line2, Point2
 from ..model.ids import FeatureId
+from ..model.questions import OpenQuestion
 from .material import material_map
 
 #: 栅格步长（mm）。A—A 33×115 ⇒ 111×385 点；实测每剖面 2~4 s（纯 Python 点判定）
@@ -243,6 +245,22 @@ def replace_coaxial(part, feats: list[Feature], rep) -> int:
             "剖面孔：摘掉 " + "、".join(
                 f"#{f.id}（{f.type.method}）" for f in gone)
             + " —— 与剖面读出的段同轴，由剖面取代")
+        # 旧特征身上的缺尺寸/歧义疑问随之失效：特征已不在树里，留着只会
+        # 永久拦路（实测 20180425 的 #9 r19 被剖面段取代后，疑问仍挂着）。
+        # 只销与该 id 精确匹配的条目，不动别的特征。
+        qs = getattr(rep, "questions", None)
+        for f in gone:
+            if qs is None:
+                break
+            pat = re.compile(rf"#{int(f.id)}(?!\d)")
+            for q in list(qs.items):
+                if q.kind not in (OpenQuestion.MISSING_DIMENSION,
+                                  OpenQuestion.AMBIGUOUS_FEATURE):
+                    continue
+                if pat.search(q.detail) is None:
+                    continue
+                qs.resolve(
+                    q, f"#{f.id} 已被剖面材料取代", "section:replace_coaxial")
     return len(gone)
 
 
@@ -1082,12 +1100,25 @@ def bind_section_depths(d, corr, conv, part, rep) -> int:
     ext_len = ext_hi - ext_lo
     if ext_len <= 0.0:
         return 0
+    # 参与**方向投票**的孔：通孔 + 用户 brief 改判的盲孔（后者的孔口由
+    # ``derived:brief_blind_mouth`` 给出，是另一条独立锚点）。只把通孔交给
+    # ``_bind_axis`` 去改写 —— 盲孔的深度已有主人。实测教训（20180425）：
+    # brief 把 6×Ø14 改盲后，若投票只剩 6×Ø9 通孔，它们的切刀下界哨兵
+    # （= 基体低端）会把方向投反，Ø9 被误读成「从低端钻 23.7 深」，高端
+    # 8.3mm 材料被填死（+3,168.8mm³）—— Ø14 段的真孔口正是防这次误投的锚。
+    def _votes(f) -> bool:
+        th = f.params.get("through")
+        if th is not None and bool(th.value):
+            return True
+        dep = f.params.get("depth")
+        return (dep is not None and dep.method.startswith("user:brief")
+                and f.params.get("axial_at") is not None)
+
     holes = [f for f in part.features
              if f.type.value == FeatureType.HOLE.value
              and f.axis is not None and f.axis.value is not None
              and _named_axis(f.axis.value.direction) == ax_name
-             and bool(f.params.get("through")
-                      and f.params["through"].value)]
+             and _votes(f)]
     if not holes:
         return 0
     from ..views.correspondence import ViewFrame

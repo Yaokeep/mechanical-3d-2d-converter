@@ -27,6 +27,76 @@ bump 全部字面量（清单见 CLAUDE.md「版本号同步」节）+ tag 打�
 
 ---
 
+## 新框架 src/rebuild/（v0.6.51，用户 brief 通道，2026-11-03）
+
+**来源**：用户问「生成前让用户简单描述一下零件的特征，是否有利于速度和精度」。
+结论是**精度**——图纸里没有的信息（孔的深度/角色、哪条中心线是辅助线）
+识别器再强也读不出；让人提前说一句，比事后 viewer 里逐个点标记便宜得多。
+brief 因此被定义为**一种证据**，不是提示词：落到特征树上必须是 Claim。
+
+### 通道（`evidence/brief.py` → `features/brief_apply.py`）
+
+- **格式**：JSON / YAML / 纯文本；键名支持中文别名（`类型`/`直径`/`数量`/`深`/
+  `通`/`忽略`…），`Ø14`、`深9` 这类写法都能读；未知字段记 warnings，结构错误
+  抛 `BriefError`（不静默）。
+- **优先级**：`Tier.USER`（2），低于 `PROJECTION(3)`/`ANNOTATED(6)`、高于
+  `PRIOR(1)`。**与图纸硬读数冲突时不覆盖**，保留图纸值并报
+  `BRIEF_CONFLICT`（在 `RebuildResult._BLOCKING` 里，冲突不许发射）。
+- **三种落法**：
+  1. 改既有特征参数（半径/深度/通孔/高度/轴向起点；角色 BOSS↔HOLE 只在
+     图纸未定时裁决）；
+  2. 新建：优先借图上同半径**圆提示**的轴线，其次用 brief 自带的 `at`/
+     `positions`；缺半径或缺深度依据就不建（不猜位置/不按 0 起）；
+  3. `dismiss: ["关键词"]`：所有识别通道跑完后，描述含关键词的疑问按
+     `user:brief:dismiss` 消解（用于"那三条中心线是绘图辅助线"这类事）。
+- **时机**：`apply_brief` 在全部识别通道之后、`_resolve_questions`/`solve`
+  之前；`confirm_brief` 在 `solve` 之后补第二遍（撤 apply_prior 给用户已
+  确认值的标准值备选、执行 dismiss）。命令行：`--brief PATH`
+  （`python -m src.rebuild.rebuild <dxf> --brief ...`）。
+
+### 三个实际问题（均已修）
+
+1. **`#id.depth / #id.through` 是一条疑问**：通孔没有 depth，原 `_question_ready`
+   要求两个参数都在 ⇒ 13 条疑问永远挂着。新增 `_param_ready`：through 已定
+   True 时 depth 缺席视为已答。
+2. **brief 改判的盲孔没有孔口**：`bind_axial_positions` 原来只给通孔补基体
+   材料端。对 `method` 以 `user:brief` 开头的盲孔补
+   `derived:brief_blind_mouth`（材料必在孔口 +轴向侧，几何推论）；图纸自己
+   读出的盲孔仍旧 `MISSING_DIMENSION` 拦路——不开"默认 0 起"的后门。
+3. **方向投票被 brief 带偏（静默错误）**：20180425 首次带 brief 发射
+   438,734.43（+19,000.73）。根因：brief 把 6×Ø14 改盲后，
+   `section_bore.bind_section_depths` 的方向投票只剩 Ø9 通孔，切刀下界哨兵
+   被当成孔口锚 ⇒ 6×Ø9 全被改读成"从低端钻 23.7 深"，高端 8.3mm 填死
+   （+3,168.8mm³）。修法：brief 改判的盲孔（有 `axial_at`）也参与投票，
+   但**只有通孔允许被改写**。
+
+### A/B 实测（20180425 气缸前盖）
+
+| 口径 | 基线 | 带 brief（`CAD/briefs/20180425.yaml`） |
+|---|---|---|
+| 拦路疑问 | 50 | **0**（余 3 条非拦路：投影制未定 + V2/V3 缺剖切位置） |
+| 特征数 | 41 | 41（matched 24 / created 0 / conflicts 0 / resolved 28） |
+| 体积 | 419,733.70 | **435,567.32**（+15,833.63） |
+| 与基线交集 | — | **100%**，缺失 0 |
+
++15,833.63 恰好是 `4 × π × 42 × 30` = 4 个 Ø17 角孔由**通钻**改为
+**深 2 沉孔**（brief 明确说"Ø17 沉孔深 2 + Ø11 通孔"）。探针复核：基线在
+r7/r8.2/r5 全空，brief 模型 r7 在 y 71.8..101.8 有料、r5 全空；阶梯孔
+Ø14 深 9 + Ø9 通逐位不变。**brief 没有改变它该改的地方以外任何一处**。
+
+⚠️ 示例 brief 里 4 个 Ø17 沉孔的开口端取的是基体低 y 端（69.83，与 B—B
+读出的 Ø14 沉孔同侧）；若实际在另一端，在对应条目加 `direction: -y` 或
+`axial_at: 101.83`。C—C 是斜剖、无可用帧，图纸定不了该端面——这正是
+brief 存在的理由。
+
+⚠️ cad-occt 环境**没有 PyYAML**：`--brief *.yaml` 会报"不是 JSON 且无
+PyYAML"。用默认 python 读 YAML → `as_dict()` 存成 JSON，再交给 cad-occt。
+
+回归：selftest 564 → **570 项全过**（新增 O11~O14）；9 靶子 OCC 表全绿、
+数值逐位不变（不带 brief 时 brief 通道不参与任何决策）。
+
+---
+
 ## 新框架 src/rebuild/（v0.6.50，孔口楔形根治，2026-10-29）
 
 **来源**：用户在 `_viewer/20180425_viewer.html` 第二次标记 2 处薄膜并指出

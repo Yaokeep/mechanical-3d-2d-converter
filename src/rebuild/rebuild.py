@@ -6,6 +6,7 @@
     --step PATH     出 STEP（要 cad-occt 环境；默认不出）
     --sldprt PATH   出 SW 原生特征树（要 SW 在跑 + pywin32）
     --sw            等同于给 --sldprt 一个默认名
+    --brief PATH    用户零件描述（JSON/YAML/纯文本），补图纸读不出/读歧义处
     --force         有拦路疑问也照样发射（逐条打 [GUESS]）
     --json          机器可读
     -q/--quiet      只印结论行
@@ -23,6 +24,7 @@ from pathlib import Path
 if __package__ in (None, ""):                       # 允许直接 python 跑本文件
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.rebuild.evidence import BriefError, load_brief           # noqa: E402
 from src.rebuild.pipeline import rebuild                          # noqa: E402
 
 
@@ -40,6 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sldprt", nargs="?", const="", default=None,
                     help="出 SW 原生特征树（不给路径则用 <输入名>_重建.sldprt）")
     ap.add_argument("--sw", action="store_true", help="等同于 --sldprt（默认名）")
+    ap.add_argument("--brief", metavar="PATH", default=None,
+                    help="用户零件描述（JSON/YAML/纯文本）。只补图纸读不出/"
+                         "读出歧义的地方（USER 级），与图纸硬读数冲突时报"
+                         "BRIEF_CONFLICT 而不是覆盖")
     ap.add_argument("--force", action="store_true",
                     help="有拦路疑问（类型未定/缺尺寸）时也照样发射 —— "
                          "只为与旧管线基线做可比性测量，不是正常用法")
@@ -57,9 +63,24 @@ def main(argv: list[str] | None = None) -> int:
     sldprt = None if args.sldprt is None else Path(
         args.sldprt or _default_out(src, ".sldprt"))
 
+    brief = None
+    if args.brief:
+        bp = Path(args.brief)
+        if not bp.exists():
+            print(f"[FAIL] brief 文件不存在：{bp}", file=sys.stderr)
+            return 3
+        try:
+            brief = load_brief(bp)
+        except BriefError as e:
+            print(f"[FAIL] brief 解析失败：{e}", file=sys.stderr)
+            return 3
+
     try:
         res = rebuild(src, step=step, sldprt=sldprt, sw=args.sw,
-                      force=args.force)
+                      force=args.force, brief=brief)
+    except BriefError as e:
+        print(f"[FAIL] brief 解析失败：{e}", file=sys.stderr)
+        return 3
     except Exception as e:                          # noqa: BLE001
         print(f"[FAIL] 理解层就挂了：{type(e).__name__}: {e}", file=sys.stderr)
         return 1

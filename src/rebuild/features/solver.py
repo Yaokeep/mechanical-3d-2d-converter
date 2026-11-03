@@ -290,7 +290,8 @@ def solve(part: Part, *, qs: QuestionList | None = None) -> SolveReport:
             continue                    # 基体的近似已在识别阶段报过，不重复
         todo = [(k, f"{k}={v.value!r}({v.tier.name})")
                 for k, v in f.params.items()
-                if ((v.tier <= Tier.PROJECTION and (not v.is_settled or not v.evidence))
+                if ((v.tier <= Tier.PROJECTION
+                     and (not v.is_settled or not v.has_basis))
                     or v.is_guessed)
                 and f"#{f.id}.{k}" not in seen]
         # **类型**本身没定是比某个参数没定更根本的一件事，得单独算一桩：

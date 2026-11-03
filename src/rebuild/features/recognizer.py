@@ -53,6 +53,8 @@ from .library import ir_point, mk_claim, profile_plane
 from .solver import Conflict, SolveReport, merge_with_conflict, solve
 
 if TYPE_CHECKING:
+    from ..evidence.brief import UserBrief
+    from .brief_apply import BriefApplyReport
     from .callouts import CalloutBindings, HoleBinding
     from .revolve import RevolvePlan
 
@@ -121,6 +123,11 @@ class RecognizeReport:
     #: 成立时基体的 ``length`` 已被改短（降到最低公共顶面），材料总跨度
     #: 以 ``zones.span()`` 为准 —— ``derive_through`` 必须照它判通孔。
     zones: "HeightPlan | None" = None
+    #: 用户 brief（``evidence.brief.UserBrief``；None = 纯图纸输入）
+    brief: "UserBrief | None" = None
+    #: brief 落地账本（``features.brief_apply.BriefApplyReport``）；
+    #: None = 没有 brief。**不是**"brief 没改动"——后者是空账本
+    brief_apply: "BriefApplyReport | None" = None
 
     def describe(self) -> str:
         lines = [f"识别出 {len(self.part.features)} 个特征"]
@@ -587,7 +594,8 @@ def _ring_fill(d, frame: ViewFrame) -> float | None:
 
 
 def _choose_extrude_dir(d, frames, ext: dict[str, float],
-                        rep: RecognizeReport) -> tuple[str, str, str | None]:
+                        rep: RecognizeReport,
+                        brief=None) -> tuple[str, str, str | None]:
     """选拉伸方向 + 轮廓视图 → ``(方向, 依据 method, 指定视图 id 或 None)``。
 
     默认沿用"沿最薄方向拉伸"（板类零件的自然读法）。例外（P1-B）：
@@ -600,12 +608,51 @@ def _choose_extrude_dir(d, frames, ext: dict[str, float],
     （包围盒回退 + 拦路待确认）——那是"没读出来"，不该拿另一个视图的
     形状去猜（§3 原则二：歧义不提前消解）。
 
+    **用户 brief**（可选）只在这条启发式上替用户说话：``main_view`` 指定
+    轮廓视图、``axis`` 指定拉伸轴。两者都要求该视图**有可用的轮廓环**
+    （环是形状的唯一依据）——brief 能说"从哪个视图拉"，不能说"这个视图
+    长什么样"。环缺失/是矩形时记一条 note 后照图纸证据选，不硬切。
+
     实测对照（P1-B 立项数据）：轴测量 最薄 x=40 的 V2 非矩形度 0.000
     ⇒ 切到 V0（0.509，p=z）沿 z 拉伸 60，bbox 与金值逐位一致；bracket
     最薄 z=44 的 V0 非矩形度 0.232 ⇒ 不切；YZYX 最薄 z≈187.5 的 V3
     非矩形度 0.026 ⇒ 不切；IMU 最薄 y=20 的 V1 非矩形度 0.003 但其余
     视图全是矩形（0.000）⇒ 无候选，维持 y。
     """
+    # ---- brief：主视图 / 拉伸轴（USER 级，只切这条启发式）----
+    if brief is not None:
+        want_vid = (brief.main_view or "").strip()
+        if want_vid:
+            f = next((f for f in frames.values()
+                      if f.view_id.lower() == want_vid.lower()), None)
+            fill = _ring_fill(d, f) if f is not None else None
+            if f is not None and fill is not None and fill > PROFILE_RECT_EPS:
+                rep.notes.append(
+                    f"基体：按用户 brief 指定主视图 {f.view_id}（p={f.p_axis}，"
+                    f"非矩形度 {fill:.3f}）沿 {f.p_axis} 拉伸 {ext.get(f.p_axis, 0):.2f}")
+                return f.p_axis, "user:brief:main_view", f.view_id
+            rep.notes.append(
+                f"基体：brief 指定主视图 {want_vid}，但"
+                + ("该视图不存在" if f is None else
+                   "该视图没有可用轮廓环" if fill is None else
+                   f"其环是包围盒矩形（非矩形度 {fill:.3f}）")
+                + " —— 形状没有依据，按图纸证据选")
+        want_axis = (brief.axis or "").strip().lower()
+        if want_axis in ext:
+            f = next((f for f in frames.values() if f.p_axis == want_axis), None)
+            fill = _ring_fill(d, f) if f is not None else None
+            if f is not None and fill is not None and fill > PROFILE_RECT_EPS:
+                rep.notes.append(
+                    f"基体：按用户 brief 指定轴 {want_axis} 拉伸 "
+                    f"{ext[want_axis]:.2f}（轮廓视图 {f.view_id}，"
+                    f"非矩形度 {fill:.3f}）")
+                return want_axis, "user:brief:axis", None
+            rep.notes.append(
+                f"基体：brief 指定拉伸轴 {want_axis}，但"
+                + ("没有轮廓视图" if f is None else
+                   "轮廓视图没有可用环" if fill is None else
+                   f"轮廓环是包围盒矩形（非矩形度 {fill:.3f}）")
+                + " —— 形状没有依据，按图纸证据选")
     thinnest = min(ext, key=lambda a: ext[a])
     prof = next((f for f in frames.values() if f.p_axis == thinnest), None)
     fill = _ring_fill(d, prof) if prof is not None else None
@@ -632,7 +679,8 @@ def _choose_extrude_dir(d, frames, ext: dict[str, float],
     return f.p_axis, "projection:informative_view", f.view_id
 
 
-def base_feature(d, corr: CorrespondenceResult, rep: RecognizeReport) -> Feature:
+def base_feature(d, corr: CorrespondenceResult, rep: RecognizeReport,
+                 brief=None) -> Feature:
     """基体：正对轮廓平面的视图 → **轮廓环** → 一块拉伸体。
 
     轮廓优先取视图轮廓环（``views/ring`` 通道，允许圆弧段）；环不可用
@@ -677,7 +725,7 @@ def base_feature(d, corr: CorrespondenceResult, rep: RecognizeReport) -> Feature
             rep.revolve = rv
             return rv.base
         dir_name, dir_method, chosen_vid = _choose_extrude_dir(
-            d, frames, ext, rep)
+            d, frames, ext, rep, brief=brief)
     # 轮廓取"看不出的正是拉伸方向"的那个视图（它正对着这个平面）；
     # ``_choose_extrude_dir`` 判最薄视图无形状信息时可能改指别的视图
     prof_view = (frames.get(chosen_vid) if chosen_vid is not None else None)
@@ -1554,8 +1602,11 @@ def derive_through(part: Part, rep: RecognizeReport) -> None:
         if f.type.value != "hole":
             continue
         cur = f.params.get("through")
-        if cur is not None and cur.tier > Tier.DERIVED:
-            continue                    # 图纸明写的（剖面标题「穿…孔轴」）不降级
+        if cur is not None and (cur.tier > Tier.DERIVED or cur.tier == Tier.USER):
+            # 图纸明写的（剖面标题「穿…孔轴」）不降级；用户 brief 明写的
+            # （通/盲 + 深度）同样不降级 —— USER 夹在 PRIOR 与 PROJECTION
+            # 之间，单靠 ``> Tier.DERIVED`` 会把 brief 覆盖掉
+            continue
         depth = f.params.get("depth")
         ax = f.axis.value if f.axis is not None else None
         name = _axis_name(ax.direction) if ax is not None else ""
@@ -1810,6 +1861,26 @@ def bind_axial_positions(part: Part, rep: RecognizeReport, corr) -> None:
                         f"#{f.id} 通孔没有轮廓对 span，基体区间也取不到 ⇒ "
                         "发射器按 0 起（未消除的缺口）")
                 continue
+            # brief 把一条投影通孔改判成盲孔时，孔口面同样落在基体材料端
+            # （材料必在孔口的 +轴向 一侧，与通孔切刀下界同一条几何契约）。
+            # 只对**brief 明确断言过**的盲孔这么做 —— 图纸自己读出的盲孔
+            # 没有孔口证据时仍旧拦路（原则二），不能拿这条当默认 0 的后门。
+            dep = f.params.get("depth")
+            by_brief = (dep is not None and dep.method.startswith("user:brief")) \
+                or (th is not None and th.method.startswith("user:brief"))
+            if by_brief and dep is not None:
+                emit = _base_emit_range(base, axis)
+                if emit is not None:
+                    val = emit[0] if name.startswith("+") else emit[1]
+                    f.params["axial_at"] = Claim(
+                        val, "derived:brief_blind_mouth",
+                        Tier.DERIVED if ev else Tier.GUESS, ev)
+                    rep.notes.append(
+                        f"#{f.id} 盲孔由用户 brief 声明、孔口图上未读出 ⇒ "
+                        f"孔口取基体材料端 {val:.2f}（{name} 向，"
+                        f"derived:brief_blind_mouth；要改端面请在 brief 里"
+                        f"给 direction/axial_at）")
+                    continue
 
         # 盲孔 / 凸台：起点无依据 ⇒ 拦路（发射器的 0 默认不是读数）
         what = "孔口" if f.type.value == FeatureType.HOLE.value else "凸台起始处"
@@ -1980,13 +2051,18 @@ def _axis_vector(name: str) -> Vector3:
 # ---- 主入口 ----
 
 def recognize(d, corr: CorrespondenceResult, conv=None,
-              qs: QuestionList | None = None) -> RecognizeReport:
+              qs: QuestionList | None = None,
+              brief=None) -> RecognizeReport:
     """图纸 → 特征树（含待确认项）。
 
     ``d`` 是已过 ``detect_views``/``type_views`` 的 ``Drawing``。
+    ``brief`` 是可选 ``evidence.brief.UserBrief``：用户在生成前写的零件
+    描述。它只在图纸读不出/读歧义的地方补话（``Tier.USER``，低于投影与
+    标注），落点见 ``features.brief_apply``。
     """
     questions = qs if qs is not None else QuestionList()
-    rep = RecognizeReport(part=Part(questions=questions), questions=questions)
+    rep = RecognizeReport(part=Part(questions=questions), questions=questions,
+                          brief=brief)
     if not corr.frames:
         rep.questions.add(Question(
             OpenQuestion.UNKNOWN_VIEW, "没有可用的视图坐标系，无法识别特征"))
@@ -2005,7 +2081,7 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     for nt in binds.notes:
         rep.notes.append("孔标注：" + nt)
 
-    base = base_feature(d, corr, rep)
+    base = base_feature(d, corr, rep, brief=brief)
     part.add(base)
     rv = rep.revolve
     next_id = 1
@@ -2189,6 +2265,27 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     if m:
         rep.notes.append(f"剖面补扫：{m} 个特征进树")
     merge_section_axes(corr, rep, part)
+    # ---- 用户 brief（可选）----
+    # 必须在所有"读图"通道跑完之后：它只能补图纸没读出/读出歧义的地方，
+    # 不能替图纸说话（Tier.USER < PROJECTION）。又必须在 `_resolve_questions`
+    # 之前：brief 新建的特征要能被角色裁决看见，否则图上那条圆仍按"没建成
+    # 特征"记缺口（20180425 的 #9 r19 即此类）。`used_hints` 过滤掉已被
+    # brief 消费的圆提示，避免它们继续挂在 no_feature 里。
+    if brief is not None:
+        from .brief_apply import apply_brief
+        rpt = apply_brief(part, rep, brief, corr=corr, base=base)
+        rep.brief_apply = rpt
+        if rpt.used_hints:
+            used_ids = {id(h) for h in rpt.used_hints}
+            before = len(no_feature)
+            no_feature = [h for h in no_feature if id(h) not in used_ids]
+            rep.notes.append(
+                f"brief：{before - len(no_feature)} 条圆提示已由 brief 建成特征，"
+                f"不再计入缺口")
+        if rpt.touched or rpt.conflicts or rpt.resolved:
+            rep.notes.append(rpt.describe())
+        for nt in rpt.notes:
+            rep.notes.append(nt)
     # 圆角色信息来源有三路：高度分区的材料/切除、无轮廓对的负证据、孔标注，
     # 以及**特征树里已建成的孔/凸台**（它的 type 本身就是一路证据——IMU 的
     # r4 键孔圆靠 V0 的整段虚线对读成 hole，V1 壁带里的实/虚并存由它裁决；
@@ -2223,6 +2320,17 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     # 求解**在层内收尾**：先验/关系/欠定兜底共用同一个待确认清单，
     # 否则调用方忘了传 qs 就会重复报（求解层去重正是靠这份清单）
     rep.solved = solve(part, qs=questions)
+    if brief is not None:
+        # solve 的 apply_prior 会给"图上标注的非标准值"挂标准值备选并升疑问
+        # （#33 r21 vs R10 标准 20）。brief 已明写同一个值时由用户拍板 ——
+        # 撤备选、销疑问；值不一致则保留疑问（那正是该问人的）。
+        from .brief_apply import confirm_brief
+        late = confirm_brief(part, rep, brief)
+        if late.resolved:
+            if rep.brief_apply is not None:
+                rep.brief_apply.resolved += late.resolved
+                rep.brief_apply.notes.extend(late.notes)
+            rep.notes.extend(late.notes)
     if rv is not None:
         # 消解**必须在 solve 之后**：solve 才把"type 未定/标准值偏离"的
         # 疑问挂进清单，消解端（角孔定型/螺纹底孔先验）才有对象可裁

@@ -27,6 +27,11 @@ from src.rebuild.evidence.dxf_reader import (                            # noqa:
     classify_role,
     read_dxf,
 )
+from src.rebuild.evidence.brief import (                                 # noqa: E402
+    BriefError,
+    coerce_brief,
+    parse_brief,
+)
 from src.rebuild.evidence.model import Role, View, ViewType              # noqa: E402
 from src.rebuild.evidence.text_parser import (                           # noqa: E402
     TextKind,
@@ -47,6 +52,7 @@ from src.rebuild.conventions.section import _classify                    # noqa:
 from src.rebuild.model import (                                          # noqa: E402
     Claim,
     OpenQuestion,
+    Question,
     QuestionList,
     Tier,
     merge,
@@ -62,6 +68,8 @@ from src.rebuild.model.geom2d import BBox2, profile_span                 # noqa:
 from src.rebuild.model.ids import FeatureId                              # noqa: E402
 from src.rebuild.features import (                                       # noqa: E402
     PARAMS,
+    apply_brief,
+    confirm_brief,
     ir_coords,
     ir_point,
     merge_with_conflict,
@@ -72,6 +80,7 @@ from src.rebuild.features import (                                       # noqa:
     snap_diameter,
     snap_radius,
 )
+from src.rebuild.features.recognizer import derive_through               # noqa: E402
 from src.rebuild.views import (                                          # noqa: E402
     CorrKind,
     build_correspondence,
@@ -3180,6 +3189,330 @@ def test_section_depth() -> None:
           n == 0 and h_thru.params["through"].value is True, f"n={n}")
 
 
+# ============ O. 用户 brief（解析 / 落地 / 冲突 / 不覆盖硬证据） ============
+
+def test_brief() -> None:
+    """brief 通道：USER 级 Claim 只补图纸读不出/读歧义处。
+
+    锁定四件事：
+    1. 中文别名与单位写法（Ø14 / 深9 / 数量）能解析；
+    2. 有硬读数（PROJECTION）的深度/类型不被 brief 覆盖，改为
+       `BRIEF_CONFLICT` 拦路；
+    3. 未定类型由 brief 裁决（BOSS? → HOLE），参数补齐为 USER；
+    4. `derive_through` 不降级 USER 级的 through。
+    """
+    from types import SimpleNamespace
+
+    def hole(fid: int, radius: float, *, tier: Tier = Tier.PROJECTION,
+             ftype: FeatureType = FeatureType.HOLE,
+             alternatives: tuple = (), through: bool | None = None,
+             depth: float | None = None,
+             at: Point3 | None = None,
+             direction: Vector3 | None = None) -> Feature:
+        ev = (f"h{fid}",)
+        p = at if at is not None else Point3(0.0, 0.0, 20.0)
+        d = direction if direction is not None else Vector3(0.0, 0.0, 1.0)
+        params = {"radius": Claim(radius, "test:radius", tier, ev)}
+        if through is not None:
+            params["through"] = Claim(through, "test:through", tier, ev)
+        if depth is not None:
+            params["depth"] = Claim(depth, "test:depth", tier, ev)
+        ax = Axis3(p, d)
+        return Feature(id=FeatureId(fid),
+                       type=Claim(ftype, "test:type", tier, ev,
+                                  alternatives=alternatives),
+                       params=params,
+                       axis=Claim(ax, "test:axis", tier, ev),
+                       placement=Claim(p, "test:pos", tier, ev),
+                       evidence=list(ev))
+
+    def revolve_base(length: float = 32.0, radius: float = 50.0) -> Feature:
+        ev = ("e0",)
+        ax = Axis3(Point3(0.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0))
+        return Feature(
+            id=FeatureId(0),
+            type=Claim(FeatureType.REVOLVE, "test:base", Tier.PROJECTION, ev),
+            params={"radius_profile": Claim(
+                ((0.0, radius), (length, radius)), "test:profile",
+                Tier.PROJECTION, ev),
+                "dir": Claim("y", "test:dir", Tier.PROJECTION, ev)},
+            axis=Claim(ax, "test:axis", Tier.PROJECTION, ev),
+            placement=Claim(Point3(0.0, 0.0, 0.0), "test:pos",
+                            Tier.PROJECTION, ev),
+            evidence=list(ev))
+
+    # ---- O1 解析：中文别名 / Ø 前缀 / 数量 / 深 ----
+    b = parse_brief({
+        "零件类型": "气缸前盖", "主视图": "V0", "轴": "−Y",
+        "features": [
+            {"类型": "孔", "直径": 14, "数量": 6, "深": 9},
+            {"种类": "凸台", "半径": 37.5, "高": 1},
+            {"type": "hole", "d": "Ø9", "通": True},
+        ],
+    }, source="t")
+    check("O1 中文别名：零件类型/主视图/轴 −Y → y",
+          b.part_type == "气缸前盖" and b.main_view == "V0" and b.axis == "y",
+          f"{b.part_type!r} {b.main_view!r} {b.axis!r}")
+    f0 = b.features[0]
+    check("O1 6×Ø14 深9：count/radius/depth 逐项落位",
+          f0.kind == "hole" and f0.count == 6 and f0.target_radius == 7.0
+          and f0.depth == 9.0 and f0.through is None,
+          f0.describe())
+    check("O1 'Ø9' 字符串与 through=true 都能读",
+          b.features[2].target_radius == 4.5 and b.features[2].through is True,
+          b.features[2].describe())
+    check("O1 凸台 h 落位为 height（不是 depth）",
+          b.features[1].target_height == 1.0 and b.features[1].depth is None,
+          b.features[1].describe())
+
+    # ---- O2 解析拒绝：radius 与 diameter 互相矛盾 ----
+    try:
+        parse_brief([{"type": "hole", "radius": 7, "diameter": 15}])
+        bad_ok = False
+    except BriefError:
+        bad_ok = True
+    check("O2 radius=7 与 diameter=15 矛盾 ⇒ BriefError（不静默取一个）",
+          bad_ok)
+    b2 = parse_brief([{"type": "hole", "d": 10, "depth": 5, "foo": 1}])
+    check("O2 未知字段记 warnings（忽略但不静默）",
+          any("未知字段" in w for w in b2.warnings), str(b2.warnings))
+    inline = coerce_brief("圆盘件，中心一个通孔")
+    check("O2 纯文本 brief → notes（不报错）",
+          inline is not None and inline.notes, str(inline))
+
+    # ---- O3 既有特征：未定角色由 brief 裁决，参数补 USER ----
+    part = Part()
+    f = hole(1, 7.0, ftype=FeatureType.BOSS,
+             alternatives=(FeatureType.HOLE,))
+    part.add(f)
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 14, "depth": 9}]), base=None)
+    check("O3 BOSS? → HOLE（USER 裁决，图纸依据保留）",
+          f.type.value == FeatureType.HOLE.value and f.type.is_settled
+          and f.type.tier == Tier.USER and f.evidence,
+          f"{f.type.value} {f.type.tier} {f.type.method}")
+    check("O3 半径与图纸一致 ⇒ 不降级 PROJECTION",
+          f.params["radius"].tier == Tier.PROJECTION,
+          str(f.params["radius"]))
+    check("O3 depth/through 补齐为 USER（深9、盲孔）",
+          f.params["depth"].value == 9.0
+          and f.params["depth"].tier == Tier.USER
+          and f.params["through"].value is False
+          and f.params["through"].tier == Tier.USER,
+          str(f.params))
+    check("O3 账本：匹配 1、新建 0、无冲突",
+          rpt.matched == 1 and rpt.created == 0 and rpt.conflicts == 0,
+          rpt.describe())
+
+    # ---- O4 图纸硬读数不被覆盖 ⇒ BRIEF_CONFLICT ----
+    part = Part()
+    f = hole(2, 7.0, through=False, depth=12.0)   # PROJECTION 级深度 12
+    part.add(f)
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep,
+                      parse_brief([{"type": "hole", "d": 14, "depth": 9}]))
+    qs = rep.questions.by_kind(OpenQuestion.BRIEF_CONFLICT)
+    check("O4 图纸深 12 vs brief 深 9 ⇒ 保留 12（PROJECTION）",
+          f.params["depth"].value == 12.0
+          and f.params["depth"].tier == Tier.PROJECTION,
+          str(f.params["depth"]))
+    check("O4 冲突报 BRIEF_CONFLICT（拦路，不静默）",
+          len(qs) == 1 and rpt.conflicts == 1, f"{len(qs)} {rpt.conflicts}")
+
+    part = Part()
+    f = hole(5, 7.0, through=True, depth=5.0)     # PROJECTION 通孔
+    part.add(f)
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 14, "through": True}]))
+    check("O4 brief 与图纸通孔一致 ⇒ 保留 PROJECTION（不降级成 USER）",
+          f.params["through"].tier == Tier.PROJECTION,
+          str(f.params["through"]))
+
+    part = Part()
+    f = hole(3, 7.0, ftype=FeatureType.BOSS)      # 已定的 BOSS
+    part.add(f)
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep, parse_brief([{"type": "hole", "d": 14}]))
+    check("O4 已定 BOSS 不被 brief 改成 HOLE ⇒ 冲突 + 保留",
+          f.type.value == FeatureType.BOSS.value
+          and len(rep.questions.by_kind(OpenQuestion.BRIEF_CONFLICT)) == 1,
+          f"{f.type.value} {rpt.conflicts}")
+
+    # ---- O5 弱依据（GUESS/PRIOR）可被 brief 补 ----
+    part = Part()
+    f = hole(4, 7.0, tier=Tier.GUESS, through=True, depth=3.0)
+    part.add(f)
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 14, "depth": 9}]))
+    check("O5 GUESS 级深度 3 → brief 深 9（USER 压过推测）",
+          f.params["depth"].value == 9.0
+          and f.params["depth"].tier == Tier.USER
+          and f.params["through"].value is False,
+          str(f.params))
+
+    # ---- O6 组匹配：6×Ø14 声明只匹配到 3 个既有孔 ----
+    part = Part()
+    for i, z in enumerate((0.0, 10.0, 20.0), 1):
+        part.add(hole(i, 7.0, at=Point3(0.0, 0.0, z)))
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 14, "count": 6, "depth": 9}]))
+    check("O6 数量 6 匹配 3 ⇒ 改 3 个并记缺口，不凭空补位置",
+          rpt.matched == 3 and rpt.created == 0
+          and len(part.features) == 3
+          and all(f.params["depth"].value == 9.0 for f in part.features)
+          and any("只匹配到 3" in n for n in rpt.notes),
+          rpt.describe())
+
+    # ---- O7 新建：brief 自带位置 + 深/通 ----
+    part = Part()
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep, parse_brief([{
+        "type": "hole", "d": 10, "through": True,
+        "at": [0, 0, 5], "direction": "+z"}]), base=revolve_base())
+    new = part.features[-1] if part.features else None
+    check("O7 无既有特征 ⇒ 按 at 新建 HOLE（USER 级）",
+          rpt.created == 1 and new is not None
+          and new.type.value == FeatureType.HOLE.value
+          and new.type.tier == Tier.USER
+          and new.params["radius"].value == 5.0
+          and new.params["through"].value is True,
+          rpt.describe())
+    check("O7 新建的完整 USER 特征不算欠定",
+          part.unresolved_features() == [],
+          str([str(f) for f in part.unresolved_features()]))
+
+    part = Part()
+    rep = SimpleNamespace(questions=QuestionList(), notes=[])
+    rpt = apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 10, "at": [0, 0, 5]}]))
+    check("O7 孔没给 through/depth ⇒ 不新建（深度无依据）",
+          rpt.created == 0 and not part.features
+          and any("未给 through/depth" in n for n in rpt.notes),
+          str(rpt.notes))
+
+    # ---- O8 derive_through 不降级 USER ----
+    part = Part()
+    base = revolve_base(32.0)
+    part.add(base)
+    h = hole(1, 5.0, tier=Tier.USER, through=True, depth=5.0)
+    h.params["through"] = Claim(True, "user:brief:through", Tier.USER)
+    h.params["depth"] = Claim(5.0, "user:brief:depth", Tier.USER)
+    part.add(h)
+    derive_through(part, SimpleNamespace(notes=[]))
+    check("O8 brief 说通孔/深5，材料厚 32 ⇒ 仍保留 USER 通孔",
+          h.params["through"].value is True
+          and h.params["through"].tier == Tier.USER,
+          str(h.params["through"]))
+
+    # ---- O9 Claim / gate 口径 ----
+    u = Claim(7.0, "user:brief:radius", Tier.USER)
+    check("O9 USER 有依据（has_basis）且不算猜（is_guessed=False）",
+          u.has_basis and not u.is_guessed)
+    from src.rebuild.pipeline import RebuildResult
+    check("O9 BRIEF_CONFLICT 在拦路表里（冲突不许发射）",
+          OpenQuestion.BRIEF_CONFLICT in RebuildResult._BLOCKING)
+
+    # ---- O10 特征被剖面取代后，旧疑问不能永久拦路 ----
+    from src.rebuild.features.section_bore import replace_coaxial
+    part = Part()
+    old = hole(9, 7.0)
+    part.add(old)
+    qs = QuestionList([Question(
+        OpenQuestion.MISSING_DIMENSION,
+        "#9.depth / #9.through：r7 在正交视图里找不到配对的轮廓")])
+    rep = SimpleNamespace(notes=[], questions=qs)
+    new = hole(90, 7.0, ftype=FeatureType.HOLE,
+               tier=Tier.ANNOTATED)
+    new.type = Claim(FeatureType.HOLE, "section:material_profile+dim",
+                     Tier.ANNOTATED, ("s1",))
+    n = replace_coaxial(part, [new], rep)
+    check("O10 #9 被剖面段取代 ⇒ 它的缺尺寸疑问一并销案（不永久拦路）",
+          n == 1 and len(qs) == 0 and len(qs.resolved) == 1
+          and "已被剖面材料取代" in str(qs.resolved[0]),
+          f"n={n} items={len(qs)} resolved={len(qs.resolved)}")
+
+    # ---- O11 「depth / through」是一条疑问：through=True 时 depth 不需要 ----
+    part = Part()
+    f = hole(11, 4.5, tier=Tier.USER, through=True)
+    f.params["through"] = Claim(True, "user:brief:through", Tier.USER)
+    part.add(f)
+    qs = QuestionList([Question(
+        OpenQuestion.MISSING_DIMENSION,
+        "#11.depth / #11.through：r4.5 在正交视图里找不到配对的轮廓")])
+    rep = SimpleNamespace(notes=[], questions=qs)
+    apply_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 9, "through": True}]))
+    check("O11 through=True 已定 ⇒ depth 缺席不再拦路（#11 疑问销案）",
+          len(qs) == 0 and len(qs.resolved) == 1,
+          f"items={len(qs)} resolved={len(qs.resolved)}")
+
+    # ---- O12 brief 把通孔改盲孔 ⇒ 孔口取基体材料端（DERIVED） ----
+    from src.rebuild.features.recognizer import bind_axial_positions
+    part = Part()
+    base = revolve_base(32.0)
+    part.add(base)
+    h = hole(12, 8.5)
+    h.params["through"] = Claim(False, "user:brief:through", Tier.USER)
+    h.params["depth"] = Claim(2.0, "user:brief:depth", Tier.USER)
+    part.add(h)
+    rep = SimpleNamespace(notes=[], questions=QuestionList())
+    bind_axial_positions(part, rep, None)
+    at = h.params.get("axial_at")
+    check("O12 用户改判的盲孔无孔口证据 ⇒ 取基体材料端（derived:brief_blind_mouth）",
+          at is not None and at.value == -50.0
+          and at.method == "derived:brief_blind_mouth",
+          str(at))
+
+    part = Part()
+    base = revolve_base(32.0)
+    part.add(base)
+    h = hole(13, 8.5, through=False, depth=2.0)      # 图纸自己读的盲孔
+    part.add(h)
+    rep = SimpleNamespace(notes=[], questions=QuestionList())
+    bind_axial_positions(part, rep, None)
+    check("O12 图纸读出的盲孔无孔口证据 ⇒ 仍旧拦路（不拿 brief 规则开后门）",
+          h.params.get("axial_at") is None
+          and len(rep.questions.by_kind(OpenQuestion.MISSING_DIMENSION)) == 1,
+          str(rep.questions))
+
+    # ---- O13 solve 之后：brief 已确认的值撤掉标准值备选 ----
+    part = Part()
+    f = hole(33, 21.0, tier=Tier.ANNOTATED, through=False, depth=4.8)
+    f.params["radius"] = Claim(21.0, "dim:3873", Tier.ANNOTATED, ("d33",),
+                              (20.0,))
+    part.add(f)
+    qs = QuestionList([Question(
+        OpenQuestion.AMBIGUOUS_FEATURE,
+        "#33.radius 图上标注 21，但 R10 标准值是 20（偏离 4.76%）")])
+    rep = SimpleNamespace(notes=[], questions=qs)
+    rpt = confirm_brief(part, rep, parse_brief(
+        [{"type": "hole", "d": 42, "depth": 4.8, "through": False}]))
+    check("O13 brief 明写 Ø42 ⇒ 撤标准值备选并销 #33 半径疑问",
+          f.params["radius"].alternatives == ()
+          and len(qs) == 0 and rpt.resolved >= 1,
+          f"alts={f.params['radius'].alternatives} items={len(qs)}")
+
+    # ---- O14 dismiss：用户点名的疑问在全部通道跑完后消解 ----
+    b = parse_brief({"忽略": ["V0 的中心线"], "features": []})
+    check("O14 中文字段「忽略」解析为 dismiss", b.dismiss == ("V0 的中心线",),
+          str(b.dismiss))
+    part = Part()
+    qs = QuestionList([Question(
+        OpenQuestion.MISSING_DIMENSION,
+        "V0 的中心线定出一条 3D 轴（过 (0.00, 84.83, 196.18)），"
+        "但图纸没给它的半径 ⇒ 是参考轴还是某个特征的轴未定")])
+    rep = SimpleNamespace(notes=[], questions=qs)
+    rpt = confirm_brief(part, rep, b)
+    check("O14 dismiss 命中 ⇒ 疑问销案并记 user:brief:dismiss",
+          len(qs) == 0 and len(qs.resolved) == 1
+          and qs.resolved[0].by == "user:brief:dismiss",
+          str(qs.resolved[-1] if qs.resolved else None))
+
+
 # ============ 主入口 ============
 
 def main() -> int:
@@ -3200,6 +3533,7 @@ def main() -> int:
     test_section_bore()
     test_face_steps()
     test_section_depth()
+    test_brief()
 
     print("\n" + "=" * 72)
     if _failed:

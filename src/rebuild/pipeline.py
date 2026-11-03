@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .conventions import Conventions, RuleCtx, run_rules
-from .evidence import read_dxf
+from .evidence import coerce_brief, read_dxf
 from .features import RecognizeReport, recognize
 from .model.questions import OpenQuestion, Question, QuestionList
 from .views import build_correspondence, detect_views, type_views
@@ -74,7 +74,7 @@ class RebuildResult:
     #: 必须由人来定的疑问（`gate` 的输入口径）
     _BLOCKING = (OpenQuestion.AMBIGUOUS_FEATURE, OpenQuestion.MISSING_DIMENSION,
                  OpenQuestion.INCONSISTENT_FRAME, OpenQuestion.OUT_OF_DOMAIN,
-                 OpenQuestion.INCONSISTENT_EXTENT)
+                 OpenQuestion.INCONSISTENT_EXTENT, OpenQuestion.BRIEF_CONFLICT)
 
     def blocking(self) -> list:
         """拦得住发射的待确认项：类型未定的特征、缺尺寸、坐标系冲突、
@@ -116,8 +116,16 @@ class RebuildResult:
                 })
             return out
 
+        brief = (self.report.brief.as_dict()
+                 if self.report is not None and self.report.brief is not None
+                 else None)
+        brief_apply = (self.report.brief_apply.as_dict()
+                       if self.report is not None
+                       and self.report.brief_apply is not None else None)
         return {
             "source": str(self.source),
+            "brief": brief,
+            "brief_apply": brief_apply,
             "features": feats(),
             "questions": [{"kind": q.kind.value, "view": q.view,
                            "detail": q.detail, "candidates": list(q.candidates)}
@@ -138,21 +146,26 @@ class RebuildResult:
 
 # ---- 1~5 段：理解（默认 python 可跑） ----
 
-def understand(path: str | Path, *, qs: QuestionList | None = None
+def understand(path: str | Path, *, qs: QuestionList | None = None,
+               brief: Any = None
                ) -> tuple[Any, Conventions, Any, RecognizeReport]:
     """DXF → （Drawing, 约定, 对应, 识别报告）。
 
     六段里前五段的**显式**写法。写出来是为了让调用方能只跑到某一层
     （`inspect` 跑到视图、`verify_legacy` 跑到对应、`selftest` 各层单测），
     而不是每一处都重抄一遍这五行。
+
+    ``brief``：用户零件描述（``UserBrief`` / 路径 / dict / 内联文本 / None）。
+    它在识别层落成 ``Tier.USER`` 的 Claim，不改变"图纸优先"的既有排序。
     """
+    brief = coerce_brief(brief)
     d = read_dxf(path)
     detect_views(d)
     qs = qs if qs is not None else type_views(d)
     conv = run_rules(RuleCtx(d=d))
     qs.extend(conv.questions.items)
     corr = build_correspondence(d, qs, broken=conv.broken)
-    rep = recognize(d, corr, conv, qs)
+    rep = recognize(d, corr, conv, qs, brief=brief)
     return d, conv, corr, rep
 
 
@@ -310,8 +323,12 @@ def _emit_sw(part, target: Path, res: RebuildResult,
 
 def rebuild(path: str | Path, *, step: Path | None = None,
             sldprt: Path | None = None, sw: bool = False,
-            force: bool = False) -> RebuildResult:
+            force: bool = False, brief: Any = None) -> RebuildResult:
     """端到端：图纸 → 特征树 → 模型。
+
+    ``brief``：用户零件描述（路径 / dict / 内联文本 / ``UserBrief``）。
+    它只在图纸读不出或读出歧义处补话（``Tier.USER``）：与图纸硬读数冲突时
+    保留图纸值并报 ``BRIEF_CONFLICT``（拦路），不会静默改写。
 
     ``step`` / ``sldprt`` 给 None 表示那一侧不发射。发射失败**不抛**，
     记进 ``result.errors`` —— 因为"理解对了但环境缺 OCC"与"理解错了"
@@ -330,7 +347,7 @@ def rebuild(path: str | Path, *, step: Path | None = None,
     """
     src = Path(path)
     res = RebuildResult(source=src)
-    d, conv, corr, rep = understand(src)
+    d, conv, corr, rep = understand(src, brief=brief)
     res.drawing, res.conventions, res.correspondence, res.report = \
         d, conv, corr, rep
     part = rep.part

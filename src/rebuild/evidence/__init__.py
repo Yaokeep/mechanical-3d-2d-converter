@@ -3,6 +3,14 @@
 
 只依赖 ezdxf（默认 python 环境即可跑）；不做几何解释，不做视图归属。
 """
+from .brief import (
+    BriefError,
+    BriefFeature,
+    UserBrief,
+    coerce_brief,
+    load_brief,
+    parse_brief,
+)
 from .dxf_reader import classify_role, read_dxf, read_dxf_safe
 from .model import (
     Dimension,
@@ -21,4 +29,6 @@ __all__ = [
     "Dimension", "Drawing", "Evidence", "Kind",
     "ProjectionMethod", "Role", "View", "ViewType",
     "CutSpec", "ParsedText", "TextKind", "parse_text",
+    "BriefError", "BriefFeature", "UserBrief", "coerce_brief", "load_brief",
+    "parse_brief",
 ]
