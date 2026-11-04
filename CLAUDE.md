@@ -2,13 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-<!-- 最后同步：2026-11-03 事实复核（正文已含 v0.6.26~v0.6.51 内容；tag 仍 v0.6.25，
+<!-- 最后同步：2026-11-04 事实复核（正文已含 v0.6.26~v0.6.51 内容；tag 仍 v0.6.25，
      tag 落后 HEAD 的提交数见"版本号同步"节、流水见 CHANGELOG「发版簿记」）。本轮复核：
-     selftest 实测 570 项、OCC 验收表 9 绿（均为 2026-11-03 实跑通过；bracket 三视图
+     selftest 实测 570 项、OCC 验收表 9 绿（2026-11-03 实跑通过；bracket 三视图
      191,978.6 / 剖面图 192,198.9 / PF60K 261,940.5）、YZYX 8,542,952.73
      （v0.6.49 吸附效应 −0.017%，探针 27/27）、盲测 D79307/IMU 命中；CHANGELOG 覆盖
-     范围已到 v0.6.51（brief 通道，selftest 570 项）。其余事实复核项（ruff 158 告警、环境表/PyQt6 缺失/tests 空/
-     CAD 24+27 个 .bas）沿用 2026-10-18 实测；根目录 `_*.py` 已于 2026-11-03 复测为 785。 -->
+     范围已到 v0.6.51（brief 通道，selftest 570 项）。环境表/PyQt6 缺失/tests 空/
+     CAD 24+27 个 .bas 沿用 2026-10-18 实测；2026-11-04 复测：ruff 162 告警、根目录
+     `_*.py` 787 个、tag 欠账 34 个提交。 -->
 
 ## 项目概述
 
@@ -22,29 +23,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   `src/gui` 与 `src/core/`（除 `sw_automation`）是 GUI 骨架，且三个环境均无 PyQt6，`python main.py` 起不来。
 - **改动后必跑**：`python -m src.rebuild.selftest`（570 项）→ `$PY run_rebuild_acceptance.py`（OCC 表 9 绿）
   → 涉 SW 发射再加 `--sw` 表；无基准靶子跑 `$PY yz_accept.py`。`$PY` 定义见下方命令区。
-- **当前主线**：内部结构通道已落地（v0.6.45 剖视三刀 + v0.6.46 剖面材料通道——20180425
-  气缸前盖 A—A 读出 10 段阶梯孔/交叉孔）；v0.6.47 补上**孔口切穿**（`_open_ends`）
-  与**锥孔**（`_taper_of` + MakeCone）；v0.6.48 **端面台阶裁决**（`features/face_steps.py`：
-  基体深度由剖面材料定 33→32、Ø70×1 沉台 / Ø75×1 凸台），A—A 多料 521→221（99×172）、
-  IoU **0.9694**；同刀修掉一类发射器**静默错误**——近共面 Fuse 静默丢整块材料
-  （`_fuse` 体积护栏 + fuzzy 复算）。v0.6.49 **展开剖孔深通道**
-  （`features/section_bore.bind_section_depths`：B—B 展开剖的 u 轴不对应模型轴 ⇒
-  视图系扫材料 + 孔口面方向投票 ⇒ 6 个 Ø14 由通孔改盲孔深 9，A—A 多料 224/缺 2、
-  IoU **0.9701**）+ 剖面孔口薄膜修复（`_snap_ends`/`_bridge_cones`）+ 发射器
-  **破相切**（`CUT_BREAK_GAP`：刀端落在已空的邻腔上时外扩，防 OCC 相切处 Cut
-  静默不切/填实）。v0.6.50 **孔口楔形根治**（`_reopen_hole_mouths`：全部特征建完后
-  用最终空腔复检每个盲孔端点——孔口搭在**后切**邻腔圆柱面上时第一遍看不到空腔，
-  平端面刀留楔形，实测 #19 1.22 / #39 2.54mm；上限 1.0→3.0、外环采样 0.95r→0.999r；
-  尺寸标注锚定的孔口（`dim_span`）只做基础 0.1 防静默错，防削掉 Ø42↔Ø70 真实台阶面
-  1358.75mm³）。v0.6.51 **用户 brief 通道**（`evidence/brief.py` +
-  `features/brief_apply.py` + `--brief`）：用户提前用 JSON/YAML/纯文本描述
-  零件特征，落成 `Tier.USER` 级 Claim（低于图纸硬读数、高于先验；冲突报
-  `BRIEF_CONFLICT` 拦路，不覆盖）；三种落法 = 改既有参数 / 借圆提示或位置
-  新建 / dismiss 关键词消解疑问；20180425 拦路 50→0，4×Ø17 通钻修正为
-  深 2 沉孔（+15,833.63 = 4×π×42×30），体积 435,567.32、残余差异为 0。
-  下一步：20180425 残余多料里**无圆边界作证**的
-  端面凹面（图纸底部左侧 1mm 深），以及特征角色剩余项（槽 vs 凸台）。优先级以
-  `docs/GENERALIZATION_20261017.md` 为准，不以 YZYX 的 HLR 分数为准。
+- **当前主线**：内部结构通道（v0.6.45~.50：剖面材料 / 端面台阶 / 展开剖孔深 /
+  孔口楔形）与**用户 brief 通道**（v0.6.51，`evidence/brief.py` + `--brief`）已落地。
+  逐版本根因与实测数见 `docs/CHANGELOG.md`；20180425 A—A 内部结构通道后
+  多料 224 / 缺 2、IoU 0.9701，brief 后体积 435,567.32、残余差异 0。
+  **下一步**：20180425 无圆边界作证的
+  端面凹面 + 特征角色（槽 vs 凸台）；优先级以 `docs/GENERALIZATION_20261017.md`
+  为准，不以 YZYX 的 HLR 分数为准。
 - **验收判据**：体积吻合不算过——必须实际生成模型，并用视觉链（`_render_dxf.py` / `_make_viewer.py` /
   截面叠加）复核结构；图纸没携带的信息不可"修"（见"信息论局限"表）。
 
@@ -57,7 +42,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 python main.py
 
 # 代码质量（ruff 只装在 PATH 默认 python 里，两个记录环境都没有）
-ruff check src/            # 已知基线 158 告警（2026-10-17 复测）：F401×79 / F541×46 / F821×15
+ruff check src/            # 已知基线 162 告警（2026-11-04 复测）：F401×83 / F541×46 / F821×15
                            # / E741×9 / F841×7 / E402×1 / F822×1
 ruff format src/           # 无 pyproject.toml，全部走 ruff 默认规则
 
@@ -98,13 +83,9 @@ PYTHONIOENCODING=utf-8 $PY run_rebuild_acceptance.py [靶子...]         # OCC �
 PYTHONIOENCODING=utf-8 python run_rebuild_acceptance.py --sw [靶子...] # SW 表（需 SW 2025）
 
 # 通用性盲测表（P0 **诊断仪**，不判红绿）：held-out 件 → 特征树 → STEP，
-# 回答"框架是否只会做已参与开发的靶子"。2026-10-17 首跑 7 用例 **0 命中**、
-# 4 个 gate 放行的**静默错误**；P1-A/B/C 后静默错误剩 2（D79307 +20.71% /
-# IMU +8.63%）。**2026-10-26 v0.6.48 复核：3/7 命中**（D79307 −0.01% / IMU
-# +0.45% / IMU-剖面 +0.45%），4 个 blocked（D79307-剖面、轴测量两版、spoon）。
-# P1-C 起 gate 包含
-# **发射后自检**（模型 bbox vs 图纸视图跨度，INCONSISTENT_EXTENT），第 1 遍
-# 真的发射一次。结论与逐靶子根因见 docs/GENERALIZATION_20261017.md
+# 回答"框架是否只会做已参与开发的靶子"。当前 **3/7 命中**（D79307 / IMU /
+# IMU-剖面），4 个 blocked；P1-C 起 gate 含发射后自检（模型 bbox vs 图纸
+# 视图跨度，INCONSISTENT_EXTENT）。逐靶子根因见 docs/GENERALIZATION_20261017.md
 PYTHONIOENCODING=utf-8 $PY run_generalization_benchmark.py [--sections] [靶子...]
 
 # YZYX 齿箱上盖无基准定量验收三件套（27 点材料探针 + 五视图 HLR 投影评分，
@@ -153,8 +134,8 @@ $PY _make_viewer.py                            # 生成 CAD/temp_output/_viewer/
                                                # 用户目视标记缺陷的入口（v0.6.18 三缺陷即由此而来）。
                                                # 脚本内路径写死 bracket：换重建结果改 main() 里 read_step 的 _3d.step 路径
 # 注：上面两个 debug_*.py 是入库的通用工具。针对特定靶子的一次性脚本一律用 `_` 前缀，
-# 由 .gitignore 的 `/_*.py`、`CAD/temp_output/_*` 排除，调试完即弃（根目录现存 785 个
-# `_*.py`，2026-11-03 复测；2026-10-18 时为 567 个 + 22 个 `_*.log`。分十类：_probe 几何探针（含
+# 由 .gitignore 的 `/_*.py`、`CAD/temp_output/_*` 排除，调试完即弃（根目录现存 787 个
+# `_*.py`，2026-11-04 复测；2026-10-18 时为 567 个 + 22 个 `_*.log`。分十类：_probe 几何探针（含
 # _probe_yz_* 齿箱上盖 / _probe_sw_e* SW 发射器）/ _sw SW COM API 探测 / _diag 根因诊断 /
 # _wx 样本真值 / _d79 D79307 探针 / _yz 齿箱上盖 / _dump+_draw 截面叠加工具链 /
 # _csg+_bak 版本备份 / _z7+_z8+_z9 阶段 7 高度分解/圆角/侧通道调试 / 杂项）。
@@ -360,7 +341,7 @@ resources/styles/ (QSS 主题：light_theme.qss / dark_theme.qss)
 
 | 目录 | 用途 |
 |------|------|
-| `docs/` | `CHANGELOG.md` — v0.5.4~v0.6.50 逐版本根因叙事（倒序；顶部「发版簿记」记 tag 欠账）。查"某阈值为何是 0.1"这类历史依据时看它；`ARCHITECTURE.md` — 新框架设计（§3 三原则、§5 分层、§8 阶段状态）；`ASSESSMENT_20261006.md` — 2026-10-06 转换能力自评（问题分级 A~F + 优先级）——"下一步做什么"看它；`GENERALIZATION_20261017.md` — 通用性盲测 P0（held-out 7 用例、失败分类与 P1 优先级） |
+| `docs/` | `CHANGELOG.md` — v0.5.4~v0.6.51 逐版本根因叙事（倒序；顶部「发版簿记」记 tag 欠账）。查"某阈值为何是 0.1"这类历史依据时看它；`ARCHITECTURE.md` — 新框架设计（§3 三原则、§5 分层、§8 阶段状态）；`ASSESSMENT_20261006.md` — 2026-10-06 转换能力自评（问题分级 A~F + 优先级）——"下一步做什么"看它；`GENERALIZATION_20261017.md` — 通用性盲测 P0（held-out 7 用例、失败分类与 P1 优先级） |
 | `.claude/` | `settings.local.json` — 预授权的 Bash 权限列表；`skills/` — 项目级启用的技能符号链接 |
 | `.agents/skills/` | 4 个技能：`mechanical-engineer`、`solidworks-cad`（泵叶轮参数化）、`python-code-review`（含 5 个参考文件）、`python-packaging`；仅前两个经符号链接在项目级启用。根目录 `skills-lock.json` 锁定 `mechanical-engineer` 来源 |
 | `CAD/` | 51 个 VBA 宏 `.bas`（本目录 24 含 VerifySW2025_v33~v45 验证系列 + `verify_log/` 27 个早期迭代；另 4 个在仓库根 `soldwork/`），全部入库、`SW2025_API_REFERENCE.md`、测试样本 DXF/DWG（`20160112` 阶梯轴、`reducer`、`法兰练习`、`图形练习`、`20230425-160012-85913` 尼龙王 φ19×100 + 夹紧环 φ60×30——PDF 矢量化来源：线条双线、圆弧打成 LWPOLYLINE 折线（2138 条）、0 文字标注，解析须读折线顶点；`YZYX95.4-20齿箱上盖零件图.dwg`（φ220 大件靶子，与 D79307 无关；2026-10-06 手工参数化重建 v15a——用户读法三轮闭环，转换副本 `CAD/temp_output/_yz.dxf`，建模脚本根目录 `_yz_build.py`；无基准定量验收三件套 `yz_accept.py`（27 点材料探针 + 五视图投影评分，2026-10-11 验证制度化入库；2026-10-13 起经 `yz_frame.py` 零件系↔图纸系自动变换，新框架模型直接可评）；全貌与工具链见记忆 yzyx-gearbox-cover-drawing）；`_wx_build.py`（gitignored）是按图手工建模的真值参照）、`temp_output/` 闭环验证链工作区（图纸 DXF 迭代样本——`bracket_angker_三视图_v4.dxf` 与 `bracket_angker_图纸_20260922_剖面图.dxf` 是当前两个 bracket 基线、`spoon_三视图.dxf`、`pf60k_闭环_三视图_20260817.dxf`、`D79307A264FCA6D8EC32E95B1B11BDBD.dxf`/`IMU.dxf`/`轴测量.dxf`（各配 `_剖面图.dxf`；轴测量是唯一 100% 覆盖靶子）、`generate_engineering_drawing.py` 等验证工具，源文件入库、输出产物 gitignored）、`test_simple/` 简单用例 |
@@ -420,26 +401,20 @@ resources/styles/ (QSS 主题：light_theme.qss / dark_theme.qss)
 
 ## 项目当前状态
 
-版本 v0.6.25（git tag 为准；**正文内容已写到 v0.6.50 但未收口**——tag 落后
+版本 v0.6.25（git tag 为准；**正文内容已写到 v0.6.51 但未收口**——tag 落后
 HEAD 的提交数以 `git rev-list --count v0.6.25..HEAD` 为准，见"版本号同步"节）。
 版本字面量共 9 处（`src/app.py:15` / `src/gui/main_window.py:28` / 同文件 `:535` /
 `dxf_to_3d_general.py:2,9789` / `dxf_to_sw_features.py:2,965,1032` / `README.md:89`），
 均仍为 0.6.25。
-**逐版本根因叙事已迁至 `docs/CHANGELOG.md`**（v0.5.4~v0.6.50）——
+**逐版本根因叙事已迁至 `docs/CHANGELOG.md`**（v0.5.4~v0.6.51）——
 本节只留仍在影响决策的部分。
 
-**通用性现状（P0，2026-10-17 首跑）**：held-out 盲测 7 用例 **0/7 命中**——4 个被
-gate 拒绝（其中 D79307-剖面叠加发射器 B-rep 失败）、3 个是 `gate=pass` 但
-体积大偏的**静默错误**（IMU +10.05%、轴测量 +166.96%、轴测量-剖面 +29.54%）。
-**2026-10-26 复核（v0.6.48）**：**3/7 命中**（D79307 −0.01%、IMU +0.45%、
-IMU-剖面 +0.45%，`bbox 差 0.00`），4 个 blocked（D79307-剖面 = R4.1/R4 歧义
-拦路 + pocket #2 布尔失败；轴测量两版；spoon）；下段是首跑根因记录，保留作历史。
-视图分离抽检无误；根因集中在**轴向位置绑定缺失**（`axial_at` 7/7 缺省按 0 起）、
-**基体轮廓选错视图/环提取失败**（轴测量取俯视图 V0 当基体、D79307
-`no_ring_found`、spoon 覆盖率 0.27×0.50）、**gate 不识别"读错视图"**。
-报告与逐靶子证据见 `docs/GENERALIZATION_20261017.md`，复跑
-`run_generalization_benchmark.py`。**与下方 9 绿不矛盾**：9 绿是已开发靶子的
-回归，本表是通用性体检；下一阶段的优先级以本表为准，不以 YZYX HLR 分数为准。
+**通用性现状**：held-out 盲测当前 **3/7 命中**（D79307 −0.01% / IMU +0.45% /
+IMU-剖面 +0.45%，`bbox 差 0.00`），4 个 blocked（D79307-剖面、轴测量两版、
+spoon）。**与下方 9 绿不矛盾**：9 绿是已开发靶子的回归，本表是通用性体检。
+P0 首跑（2026-10-17，0/7）的失败分类与逐靶子根因见
+`docs/GENERALIZATION_20261017.md`，复跑 `run_generalization_benchmark.py`。
+下一阶段的优先级以该报告为准，不以 YZYX HLR 分数为准。
 
 ### 当前精度断点
 
@@ -632,9 +607,8 @@ PYTHONIOENCODING=utf-8 $PY -m src.rebuild.verify_legacy <图纸.dxf> <模型.ste
 ```
 
 **验收表**（OCC 侧，2026-11-03 实测；判红 0.5%/1mm；bracket 另有缺陷盒·点断言）：
-6 个简单靶子体积逐位吻合（l_bracket 19,800 / 图形练习 72,000）；
-PF60K 261,940.5（+0.0021%）vs 261,935；bracket 三视图 191,978.6（−0.005%）/
-剖面图 192,198.9（+0.11%）。
+6 个简单靶子体积逐位吻合（l_bracket 19,800 / 图形练习 72,000）；PF60K 与 bracket
+的期望值见上方「当前精度断点」表（同一数据只记一处）。
 **`[GAP]` 是已知结构缺口、不是回归**，当前一条不剩；`blocking()` 非空 ⇒ 按设计拒绝
 （不计 FAIL、不洗绿），无阻塞疑问却失败 ⇒ 疑似发射器 bug。**别为了让表变绿去调
 发射器**——那是把"没读到"变成"读错了"；反向也成立：阶段 7 的 SW 圆角推迟发射让
@@ -731,12 +705,14 @@ PDF/图像矢量化整条链：`convert_pdf.py`（Zhang-Suen 骨架化 PDF→DWG
   同文件 `:535` 关于对话框 / `CLAUDE.md` 本节 / `README.md`（"当前版本"行
   + 路线图段）/ git tag，外加两个转换器脚本横幅（`dxf_to_3d_general.py` 与
   `dxf_to_sw_features.py` 的 docstring 与结尾 print）。
+  README 路线图段未收口版本折叠为一行 `v0.6.x~v0.6.y → CHANGELOG`，避免每次
+  发版补全所有逐版本条目。
   惯例：内容按 `v0.6.x:` 前缀提交即可，**tag 只在发版收口时打**——发版 =
   bump 上述全部字符串 + tag 打在收口提交上（2026-10-02 曾"先提交、后收口"致
   tag 落后 HEAD 16 个提交，此后 v0.6.21~v0.6.25 各清一次账）。
-  **当前欠账（截至 v0.6.50，2026-10-29 核对）**：tag 仍 `v0.6.25`，
-  HEAD 已含 v0.6.26~v0.6.50 内容，9 处字面量仍 0.6.25；**实时提交数以
-  `git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-03 复测为 32）。
+  **当前欠账（截至 v0.6.51，2026-11-04 核对）**：tag 仍 `v0.6.25`，
+  HEAD 已含 v0.6.26~v0.6.51 内容，9 处字面量仍 0.6.25；**实时提交数以
+  `git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-04 复测为 34）。
   逐版本内容见 `docs/CHANGELOG.md` 各节；**收口流水账已移至该文件「发版簿记」节，
   本文件不再逐条记录**——此前逐日追加的写法是文档漂移的主要来源。
 - **`.gitignore`**: 自动排除生成的 CAD 输出文件（`*.SLDPRT`, `*.sldprt`, `*.SLDDRW`, `*.step`, `*.stp`, `*.igs`, `*.iges`, `*.svg`, `*.log`）和 CAD 软件锁文件。`CAD/temp_output/` 下的源脚本（`generate_*.py`、验证工具）与测试样本 DXF/DWG 纳入跟踪，仅输出产物被排除。不要将输出文件加入版本控制。
