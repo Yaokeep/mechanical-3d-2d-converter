@@ -174,9 +174,11 @@ python main.py
       REVOLVE + 4 帽切 + 内腔补偿切）；SW 发射器三修（切除草图关推理
       捕捉 + 零宽缝环带剥缝/整圆原生实体），**SW 表 PF60K 转绿**——
       两发射器口径差 +1,062 → −8（bracket 真圆路径连锁改善）
-- [x] v0.6.26~v0.6.51 — 收口前增量（未打 tag）：YZYX 读图（递归视图分离 /
+- [x] v0.6.26~v0.6.52 — 收口前增量（未打 tag）：YZYX 读图（递归视图分离 /
       轮廓环 / 高度分解）、内部结构通道（剖面材料 / 端面台阶 / 展开剖孔深 /
-      孔口楔形）、用户 brief 通道。逐版本根因见 `docs/CHANGELOG.md`
+      孔口楔形）、用户 brief 通道、客户问答导出（`--questions` /
+      `--brief-template`，qid + 模板，见 `CAD/briefs/README.md`）。
+      逐版本根因见 `docs/CHANGELOG.md`
 - [ ] GUI 内 PythonOCC 集成 — `src/gui/view3d`、`projection`、
       `reconstruction` 模块骨架已就绪，待接入（核心算法已在根目录
       独立脚本 `dxf_to_3d_general.py` 等中完整实现）

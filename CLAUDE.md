@@ -2,14 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-<!-- 最后同步：2026-11-04 事实复核（正文已含 v0.6.26~v0.6.51 内容；tag 仍 v0.6.25，
+<!-- 最后同步：2026-11-18 事实复核（正文已含 v0.6.26~v0.6.52 内容；tag 仍 v0.6.25，
      tag 落后 HEAD 的提交数见"版本号同步"节、流水见 CHANGELOG「发版簿记」）。本轮复核：
-     selftest 实测 570 项、OCC 验收表 9 绿（2026-11-03 实跑通过；bracket 三视图
+     selftest 实测 577 项、OCC 验收表 9 绿（2026-11-18 实跑通过；bracket 三视图
      191,978.6 / 剖面图 192,198.9 / PF60K 261,940.5）、YZYX 8,542,952.73
      （v0.6.49 吸附效应 −0.017%，探针 27/27）、盲测 D79307/IMU 命中；CHANGELOG 覆盖
-     范围已到 v0.6.51（brief 通道，selftest 570 项）。环境表/PyQt6 缺失/tests 空/
-     CAD 24+27 个 .bas 沿用 2026-10-18 实测；2026-11-04 复测：ruff 162 告警、根目录
-     `_*.py` 787 个、tag 欠账 34 个提交。 -->
+     范围已到 v0.6.52（客户问答导出，selftest 577 项）。环境表/PyQt6 缺失/tests 空/
+     CAD 24+27 个 .bas 沿用 2026-10-18 实测；2026-11-05 复测：ruff 162 告警、根目录
+     `_*.py` 787 个、tag 欠账 36 个提交（2026-11-18 计入 v0.6.52）。 -->
 
 ## 项目概述
 
@@ -21,10 +21,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   `src/core/reconstruction/` 已判定过时，**不要填它的 TODO**。
 - **生产可用 = 根目录独立脚本**（`dxf_to_3d_general.py` / `dxf_to_sw_features.py` / `model_to_drawing.py` 等）。
   `src/gui` 与 `src/core/`（除 `sw_automation`）是 GUI 骨架，且三个环境均无 PyQt6，`python main.py` 起不来。
-- **改动后必跑**：`python -m src.rebuild.selftest`（570 项）→ `$PY run_rebuild_acceptance.py`（OCC 表 9 绿）
+- **改动后必跑**：`python -m src.rebuild.selftest`（577 项）→ `$PY run_rebuild_acceptance.py`（OCC 表 9 绿）
   → 涉 SW 发射再加 `--sw` 表；无基准靶子跑 `$PY yz_accept.py`。`$PY` 定义见下方命令区。
 - **当前主线**：内部结构通道（v0.6.45~.50：剖面材料 / 端面台阶 / 展开剖孔深 /
-  孔口楔形）与**用户 brief 通道**（v0.6.51，`evidence/brief.py` + `--brief`）已落地。
+  孔口楔形）与**用户 brief 通道**（v0.6.51，`evidence/brief.py` + `--brief`；
+  v0.6.52 增客户问答导出 `--questions` / `--brief-template` + `match_at`）已落地。
   逐版本根因与实测数见 `docs/CHANGELOG.md`；20180425 A—A 内部结构通道后
   多料 224 / 缺 2、IoU 0.9701，brief 后体积 435,567.32、残余差异 0。
   **下一步**：20180425 无圆边界作证的
@@ -32,17 +33,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   为准，不以 YZYX 的 HLR 分数为准。
 - **验收判据**：体积吻合不算过——必须实际生成模型，并用视觉链（`_render_dxf.py` / `_make_viewer.py` /
   截面叠加）复核结构；图纸没携带的信息不可"修"（见"信息论局限"表）。
+- **按任务选读**：改识别/特征树 → 下方「新框架 `src/rebuild/`」节 + `docs/ARCHITECTURE.md`；
+  改旧 CSG → 「当前精度断点」+「信息论局限」；出图 → 常用命令里的「闭环验证链」段 +
+  `section_view.py` 头注释；SW 发射 → 「SolidWorks 自动化模块」+ `CAD/SW2025_API_REFERENCE.md`；
+  几何不对先走视觉链（`_render_dxf.py` → `_make_viewer.py` → 截面叠加 → `_probe_boxes.py`）。
 
 ## 常用命令
 
 ```bash
 # 启动 GUI 应用（完整 3D 功能需在 cad-occt 环境；无 OCC 时优雅降级为占位视图）
-# ⚠️ 实测 2026-08-20：三个环境均未安装 PyQt6，GUI 当前无法启动（需先 pip install PyQt6）。
+# ⚠️ 实测 2026-11-05：三个环境均未安装 PyQt6，GUI 当前无法启动（需先 pip install PyQt6）。
 #    日常开发走下方独立脚本，不经 GUI——GUI 侧核心算法仍是骨架
 python main.py
 
 # 代码质量（ruff 只装在 PATH 默认 python 里，两个记录环境都没有）
-ruff check src/            # 已知基线 162 告警（2026-11-04 复测）：F401×83 / F541×46 / F821×15
+ruff check src/            # 已知基线 162 告警（2026-11-05 复测）：F401×83 / F541×46 / F821×15
                            # / E741×9 / F841×7 / E402×1 / F822×1
 ruff format src/           # 无 pyproject.toml，全部走 ruff 默认规则
 
@@ -81,6 +86,9 @@ $PY dxf_to_sw_features.py CAD/test_simple/flange_d80.dxf --from-model
 # bracket 两条附缺陷盒·点断言（PROBES 表）自动复核历史缺陷
 PYTHONIOENCODING=utf-8 $PY run_rebuild_acceptance.py [靶子...]         # OCC 表
 PYTHONIOENCODING=utf-8 python run_rebuild_acceptance.py --sw [靶子...] # SW 表（需 SW 2025）
+# 靶子名是 CASES 表的精确键（如 block_3view；带空格的 "bracket 三视图" 要加引号）；
+# selftest 无过滤参数，577 项一次全跑
+PYTHONIOENCODING=utf-8 $PY run_rebuild_acceptance.py block_3view
 
 # 通用性盲测表（P0 **诊断仪**，不判红绿）：held-out 件 → 特征树 → STEP，
 # 回答"框架是否只会做已参与开发的靶子"。当前 **3/7 命中**（D79307 / IMU /
@@ -135,7 +143,7 @@ $PY _make_viewer.py                            # 生成 CAD/temp_output/_viewer/
                                                # 脚本内路径写死 bracket：换重建结果改 main() 里 read_step 的 _3d.step 路径
 # 注：上面两个 debug_*.py 是入库的通用工具。针对特定靶子的一次性脚本一律用 `_` 前缀，
 # 由 .gitignore 的 `/_*.py`、`CAD/temp_output/_*` 排除，调试完即弃（根目录现存 787 个
-# `_*.py`，2026-11-04 复测；2026-10-18 时为 567 个 + 22 个 `_*.log`。分十类：_probe 几何探针（含
+# `_*.py`，2026-11-05 复测；2026-10-18 时为 567 个 + 22 个 `_*.log`。分十类：_probe 几何探针（含
 # _probe_yz_* 齿箱上盖 / _probe_sw_e* SW 发射器）/ _sw SW COM API 探测 / _diag 根因诊断 /
 # _wx 样本真值 / _d79 D79307 探针 / _yz 齿箱上盖 / _dump+_draw 截面叠加工具链 /
 # _csg+_bak 版本备份 / _z7+_z8+_z9 阶段 7 高度分解/圆角/侧通道调试 / 杂项）。
@@ -228,7 +236,7 @@ conda install -c conda-forge pythonocc-core=7.7.2
 pip install -r requirements.txt
 ```
 
-实际存在的三个解释器（2026-09-28 复测，PyQt6/pytest 仍三者皆无；选错解释器是最常见的时间浪费）：
+实际存在的三个解释器（2026-11-05 复测，PyQt6/pytest 仍三者皆无；选错解释器是最常见的时间浪费）：
 
 | 解释器 | OCC | ezdxf | pywin32 | PyQt6 | ruff | pytest | 用途 |
 |--------|-----|-------|---------|-------|------|--------|------|
@@ -362,7 +370,7 @@ resources/styles/ (QSS 主题：light_theme.qss / dark_theme.qss)
 99.5%+ 时局部可见缺陷仍零命中（bracket 三缺陷、YZYX 五处标记全靠目视）——
 历史缺陷已转成自动断言，**每次修复的例行检查序列**：
 
-1. `python -m src.rebuild.selftest` — 570 项
+1. `python -m src.rebuild.selftest` — 577 项
 2. `PYTHONIOENCODING=utf-8 $PY run_rebuild_acceptance.py` — 9 绿 + 体积/bbox
    阈值判红（0.5%/1mm，仅 expect=="ok"）+ bracket 缺陷盒·点断言（PROBES 表：
    三缺陷盒 + 凸台右弧两盒 + 3 点分类；gold/shift 2026-10-11 定标实测，
@@ -550,6 +558,16 @@ box_probe**——否则整包 import 绑死在 cad-occt。阶段 0~7 已全部�
   `bind_axial_positions` 补 `derived:brief_blind_mouth` 孔口；图纸自读盲孔仍拦路。
   20180425：拦路 50→0、4×Ø17 通钻→深 2 沉孔、体积 419,733.70→435,567.32
   （差异恰为 4×π×42×30）、与基线交集 100%/缺失 0。示例 `CAD/briefs/20180425.yaml`。
+- **客户问答导出**（v0.6.52）：`Question.qid` = `kind|view|detail` 的内容哈希
+  （`Q`+sha1 前 8 位，与顺序无关）；`audience` 启发式只把孔/槽/凸台类且不含
+  工程师词（投影制/中心线/轮廓环/包围盒…）的疑问归客户。`questionnaire.py`
+  从同一次识别结果导出 `--questions q.json`（qid/audience/blocking）与
+  `--brief-template b.json`（只收客户可答且能映射到特征 `#id` 的项；只预填
+  `tier>=PROJECTION` 的读数，GUESS/PRIOR 不写——否则客户"确认"的是程序猜的）。
+  ⚠ 模板位置字段是 **`match_at`**：只参与同半径特征消歧，不进 `_apply_axial`；
+  写成 `at` 会把位置在轴上的投影（=0）落成孔起点，盲孔被静默挪到 0
+  （v0.6.52 实测踩到，selftest P5b 守此行为）。block_3view 填 4 孔通孔后
+  拦路 11→3（剩中心线轴 ×3），无 brief 结果逐位不变。
 - **发射器卫生**：`occ_builder._fuse` 体积护栏（近共面 Fuse 静默丢整块材料，fuzzy
   1e-6/1e-5 复算）；`_break_tangency`/`_reopen_hole_mouths` 用最终空腔复检盲孔端点
   （`_BREAK_MAX=3.0`、外环 0.999r；`dim_span` 锚定的孔口只做 0.1，防削真实台阶面
@@ -590,8 +608,11 @@ revolve/height_zones/roundovers/side_channels/side_recess/axis_revolve/tower_cav
 callouts/inner_profiles/openings/section_bore/face_steps/material；`verify/` compare/
 coverage/gate/step_probe/box_probe；`emit/` occ_builder/sw_builder；`report.py`/
 `inspect.py`/`rebuild.py`/**`pipeline.py`（唯一入口 `pipeline.rebuild(dxf,
-step=|sldprt=|sw=|force=|brief=)`）**/`selftest.py`/`verify_legacy.py`；
-brief 通道 = `evidence/brief.py` + `features/brief_apply.py`。
+step=|sldprt=|sw=|force=|brief=)`）**/`questionnaire.py`（客户问答导出）/
+`selftest.py`/`verify_legacy.py`；
+brief 通道 = `evidence/brief.py` + `features/brief_apply.py`（`--brief` 入口）；
+问答导出 = `model/questions.py`（qid/audience/blocking）+ `questionnaire.py`
+（疑问清单 / brief 模板，`--questions` / `--brief-template` 出口）。
 
 ```bash
 python -m src.rebuild.inspect <dxf> [--json|--texts|--dims|--views|--explain HANDLE]
@@ -599,9 +620,15 @@ python -m src.rebuild.rebuild <dxf> [--step PATH] [--sldprt PATH|--sw] [--force]
 python -m src.rebuild.rebuild <dxf> --brief CAD/briefs/20180425.yaml --step out.step
                                      # 用户描述（JSON/YAML/纯文本）；USER 级证据，
                                      # 与图纸硬读数冲突报 BRIEF_CONFLICT 拦路
-                                     # ⚠ cad-occt 无 PyYAML：YAML 先用默认 python
-                                     # 转 JSON（load_brief→as_dict），或直接写 JSON
-python -m src.rebuild.selftest       # 570 项；退出码 0 = 全过（项目无 pytest）
+                                     # （cad-occt 2026-11-18 起已装 PyYAML；旧环境
+                                     # 需先用默认 python 转 JSON：load_brief→as_dict）
+python -m src.rebuild.rebuild <dxf> --questions q.json --brief-template b.json
+                                     # 客户问答导出：qid/audience/blocking 清单 +
+                                     # 可填 brief 模板（只收客户可答项、只预填
+                                     # tier>=PROJECTION 的读数；位置写 match_at，
+                                     # 只做同半径消歧、不参与轴向起点）。填完交回
+                                     # --brief；五步工作流见 CAD/briefs/README.md
+python -m src.rebuild.selftest       # 577 项；退出码 0 = 全过（项目无 pytest）
 PY=/c/Users/yaoshuo/miniconda3/envs/cad-occt/python.exe
 PYTHONIOENCODING=utf-8 $PY -m src.rebuild.verify_legacy <图纸.dxf> <模型.step> [--json]
 ```
@@ -710,9 +737,9 @@ PDF/图像矢量化整条链：`convert_pdf.py`（Zhang-Suen 骨架化 PDF→DWG
   惯例：内容按 `v0.6.x:` 前缀提交即可，**tag 只在发版收口时打**——发版 =
   bump 上述全部字符串 + tag 打在收口提交上（2026-10-02 曾"先提交、后收口"致
   tag 落后 HEAD 16 个提交，此后 v0.6.21~v0.6.25 各清一次账）。
-  **当前欠账（截至 v0.6.51，2026-11-04 核对）**：tag 仍 `v0.6.25`，
-  HEAD 已含 v0.6.26~v0.6.51 内容，9 处字面量仍 0.6.25；**实时提交数以
-  `git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-04 复测为 34）。
+  **当前欠账（截至 v0.6.52，2026-11-18 核对）**：tag 仍 `v0.6.25`，
+  HEAD 已含 v0.6.26~v0.6.52 内容，9 处字面量仍 0.6.25；**实时提交数以
+  `git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-18 复测为 36）。
   逐版本内容见 `docs/CHANGELOG.md` 各节；**收口流水账已移至该文件「发版簿记」节，
   本文件不再逐条记录**——此前逐日追加的写法是文档漂移的主要来源。
 - **`.gitignore`**: 自动排除生成的 CAD 输出文件（`*.SLDPRT`, `*.sldprt`, `*.SLDDRW`, `*.step`, `*.stp`, `*.igs`, `*.iges`, `*.svg`, `*.log`）和 CAD 软件锁文件。`CAD/temp_output/` 下的源脚本（`generate_*.py`、验证工具）与测试样本 DXF/DWG 纳入跟踪，仅输出产物被排除。不要将输出文件加入版本控制。

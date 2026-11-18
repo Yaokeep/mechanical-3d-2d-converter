@@ -111,6 +111,8 @@ _FEATURE_KEYS: dict[str, str] = {
     "direction": "direction", "dir": "direction", "方向": "direction",
     "at": "at", "center": "at", "position": "at", "pos": "at",
     "位置": "at", "中心": "at",
+    "match_at": "match_at", "match_position": "match_at",
+    "定位": "match_at",
     "positions": "positions", "centers": "positions", "位置列表": "positions",
     "axial_at": "axial_at", "start": "axial_at", "孔口": "axial_at",
     "起点": "axial_at",
@@ -244,6 +246,11 @@ class BriefFeature:
     axis: str | None = None
     direction: str | None = None
     at: tuple[float, float, float] | None = None
+    #: 只用于**匹配既有特征**的位置（到轴线垂距）。与 ``at`` 的区别：
+    #: ``at`` 同时把该点在轴上的投影落成轴向起点（``_apply_axial``）；
+    #: ``match_at`` 不参与轴向起点 —— 问题清单/模板用它在同半径特征间
+    #: 消歧，又不会悄悄改动孔的起始位置。
+    match_at: tuple[float, float, float] | None = None
     positions: tuple[tuple[float, float, float], ...] = ()
     axial_at: float | None = None
     note: str = ""
@@ -279,6 +286,8 @@ class BriefFeature:
             bits.append(f"向{self.direction}")
         if self.at is not None:
             bits.append("@" + ",".join(f"{c:g}" for c in self.at))
+        if self.match_at is not None:
+            bits.append("定位@" + ",".join(f"{c:g}" for c in self.match_at))
         if self.positions:
             bits.append(f"{len(self.positions)} 个位置")
         return " ".join(bits)
@@ -291,6 +300,8 @@ class BriefFeature:
             "through": self.through, "axis": self.axis,
             "direction": self.direction,
             "at": list(self.at) if self.at is not None else None,
+            "match_at": (list(self.match_at)
+                         if self.match_at is not None else None),
             "positions": [list(p) for p in self.positions],
             "axial_at": self.axial_at, "note": self.note,
         }
@@ -403,6 +414,7 @@ def _feature_from_dict(raw: Any, where: str,
         warnings.append(f"{where}.direction={direction} 与 axis={axis} 不一致，取 axis")
 
     at = _point(norm.get("at"), f"{where}.at")
+    match_at = _point(norm.get("match_at"), f"{where}.match_at")
     raw_positions = norm.get("positions")
     positions: tuple[tuple[float, float, float], ...] = ()
     if raw_positions is not None:
@@ -437,7 +449,8 @@ def _feature_from_dict(raw: Any, where: str,
         kind=kind, count=count,
         diameter=diameter, radius=radius,
         depth=depth, height=height, through=through,
-        axis=axis, direction=direction, at=at, positions=positions,
+        axis=axis, direction=direction, at=at, match_at=match_at,
+        positions=positions,
         axial_at=_opt_num(norm.get("axial_at"), f"{where}.axial_at"),
         note=note,
     )

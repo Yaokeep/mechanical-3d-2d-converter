@@ -188,9 +188,13 @@ def _match_score(f: Feature, hint: BriefFeature) -> float | None:
         if a is None or not _parallel(a.direction, hint.axis):
             return None
 
-    if hint.at is not None:
+    # ``match_at`` 只定位；``at`` 还兼作轴向起点（见 `_apply_axial`）。
+    # 两者都给时，匹配按 match_at，轴向仍按 at —— 问题清单导出的模板
+    # 正需要这个区分。
+    loc = hint.match_at if hint.match_at is not None else hint.at
+    if loc is not None:
         a = _feature_axis(f)
-        p = Point3(*hint.at)
+        p = Point3(*loc)
         dist = _point_to_axis(p, a) if a is not None else (
             p.distance_to(f.placement.value)
             if isinstance(f.placement.value, Point3) else 1e9)

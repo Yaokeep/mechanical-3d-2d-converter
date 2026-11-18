@@ -11,9 +11,9 @@
 
 ## 发版簿记（tag vs HEAD）
 
-**当前欠账（截至 v0.6.51，2026-11-04 核对）**：tag 仍 `v0.6.25`，HEAD 已含
-v0.6.26~v0.6.51 内容，9 处版本字面量仍 `0.6.25`；**实时提交数以
-`git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-04 复测为 34）。发版 =
+**当前欠账（截至 v0.6.52，2026-11-18 核对）**：tag 仍 `v0.6.25`，HEAD 已含
+v0.6.26~v0.6.52 内容，9 处版本字面量仍 `0.6.25`；**实时提交数以
+`git rev-list --count v0.6.25..HEAD` 输出为准**（2026-11-18 复测为 36）。发版 =
 bump 全部字面量（清单见 CLAUDE.md「版本号同步」节）+ tag 打在收口提交上。
 本节的逐日流水自 v0.6.42 起只在本文件追加，CLAUDE.md 只留规则与"当前欠账"一行。
 
@@ -24,6 +24,71 @@ bump 全部字面量（清单见 CLAUDE.md「版本号同步」节）+ tag 打�
 `60a9a03` v0.6.34 / `9cdc38c` v0.6.33 / `7718f01` v0.6.32 / `b0e044e`+`4b1562d` v0.6.31 /
 `1c06418` v0.6.30 / `7418203` v0.6.29 / `d34997f`+`f3ae0ec` v0.6.28 / `3b814ac` v0.6.27 /
 `b14124e`+`5692df4` v0.6.26。
+
+---
+
+## 新框架 src/rebuild/（v0.6.52，客户问答导出，2026-11-18）
+
+**来源**：用户此前问的「让客户简单地回答几个问题来确认模型」。v0.6.51 的
+brief 通道解决了"答案怎么进系统"，但**谁来写、写哪些问题**没有出口：
+疑问堆在 `QuestionList` 里客户看不到，brief 格式也不该让客户去学。本版
+把两头接上——从同一次识别结果导出机器读的疑问清单与客户填的 brief 模板，
+`qid` 保证两边逐条对得上。
+
+### 通道（`model/questions.py` → `questionnaire.py` → `--questions` / `--brief-template`）
+
+- **`qid`**：`"Q" + sha1(kind|view|detail)[:8]`，内容决定、与疑问顺序无关。
+  客户在模板里看到的 `note` 带 qid，可直接回查清单。
+- **`audience` 启发式**：只有孔/槽/凸台类（`MISSING_DIMENSION` /
+  `AMBIGUOUS_FEATURE`）且描述不含工程师词（投影制/中心线/轮廓环/包围盒…）
+  的疑问归客户；其余归工程师。判错只影响"进不进模板"，不影响识别。
+- **`blocking`**：`BLOCKING_KINDS` 移到 `questions.py` 作单一来源，
+  `pipeline._BLOCKING` 改为引用（管道不反向依赖导出层）。
+- **模板只预填有硬依据的读数**：`tier >= PROJECTION` 的 d/axis/depth/
+  through/height 才写；GUESS / PRIOR 不写——否则客户"确认"的其实是
+  程序猜的值。未预填字段 = 需要客户回答。模板本身是合法 brief
+  （`parse_brief` 可直接回读，未知字段零告警）。
+- **只收能映射到特征的项**：detail 里的 `#<id>` 优先，其次
+  `Question.evidence` ∩ `Feature.evidence`（唯一命中才算）；映射不到
+  不猜，只留在 questions.json 的 notes 里点名。
+
+### 发现的静默错误：模板位置不能用 `at`
+
+模板最初把特征位置写成 `at`。但 `brief_apply._apply_axial` 会把 `at`
+在该特征轴上的投影落成**孔的轴向起点**；模板给的位置恰在轴线上 ⇒
+投影 = 0 ⇒ 每个预填条目都会悄悄写一条"孔从 0 起"的 USER claim，
+盲孔被整体挪到 0。端到端实测 block_3view 时日志出现
+「轴向起点补为 0（用户声明）」。
+
+修法：`BriefFeature` 新增 **`match_at`**，只参与 `_match_score` 的同半径
+特征消歧，`_apply_axial` 完全不看它；模板改写 `match_at`。修后同一测试
+不再出现该日志，通孔起点回到设计内的 `derived:through_base_span`。
+selftest 新增 **P5b** 守住"模板不写 at、解析结果 at 为空"。
+
+### A/B 实测（block_3view，客户填 4 孔为通孔）
+
+| 口径 | 无 brief | 带填写后的模板 |
+|---|---|---|
+| 待确认 | 13（拦路 11） | 5（拦路 3） |
+| brief 账本 | — | matched 4 / created 0 / conflicts 0 / resolved 4 |
+| 剩余拦路 | 11 | 3（V0/V1/V2 中心线轴，工程师项） |
+
+模板 4 条全部映射既有特征、无新建；客户可答项清零。导出层只在
+`rebuild()` 返回之后写文件，**不带 brief 的 9 靶子 OCC 表数值逐位不变**
+（2026-11-18 实跑：PF60K 261,940.5、bracket 三视图 191,978.6 / 剖面图
+192,198.9，与 v0.6.51 一致）。
+
+回归：selftest 570 → **577 项全过**（新增 P1~P6 + P5b）。
+
+用法：
+
+```bash
+python -m src.rebuild.rebuild 图纸.dxf --questions q.json --brief-template b.json
+# 客户填完 b.json 后
+python -m src.rebuild.rebuild 图纸.dxf --brief b.json --step out.step
+```
+
+五步工作流与字段说明见 `CAD/briefs/README.md`。
 
 ---
 
@@ -91,6 +156,7 @@ brief 存在的理由。
 
 ⚠️ cad-occt 环境**没有 PyYAML**：`--brief *.yaml` 会报"不是 JSON 且无
 PyYAML"。用默认 python 读 YAML → `as_dict()` 存成 JSON，再交给 cad-occt。
+（2026-11-18 已给 cad-occt 安装 PyYAML 6.0.3，YAML 现可直接读。）
 
 回归：selftest 564 → **570 项全过**（新增 O11~O14）；9 靶子 OCC 表全绿、
 数值逐位不变（不带 brief 时 brief 通道不参与任何决策）。

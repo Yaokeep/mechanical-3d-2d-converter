@@ -7,6 +7,8 @@
     --sldprt PATH   出 SW 原生特征树（要 SW 在跑 + pywin32）
     --sw            等同于给 --sldprt 一个默认名
     --brief PATH    用户零件描述（JSON/YAML/纯文本），补图纸读不出/读歧义处
+    --questions PATH      导出疑问清单 JSON（qid/audience/blocking）
+    --brief-template PATH 导出可填写的 brief 模板（只含客户可答项）
     --force         有拦路疑问也照样发射（逐条打 [GUESS]）
     --json          机器可读
     -q/--quiet      只印结论行
@@ -26,6 +28,11 @@ if __package__ in (None, ""):                       # 允许直接 python 跑本
 
 from src.rebuild.evidence import BriefError, load_brief           # noqa: E402
 from src.rebuild.pipeline import rebuild                          # noqa: E402
+from src.rebuild.questionnaire import (                           # noqa: E402
+    brief_template_document,
+    write_brief_template,
+    write_questions,
+)
 
 
 def _default_out(src: Path, suffix: str) -> Path:
@@ -49,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true",
                     help="有拦路疑问（类型未定/缺尺寸）时也照样发射 —— "
                          "只为与旧管线基线做可比性测量，不是正常用法")
+    ap.add_argument("--questions", metavar="PATH", default=None,
+                    help="导出疑问清单 JSON（qid / audience / blocking）")
+    ap.add_argument("--brief-template", metavar="PATH", default=None,
+                    help="导出可填写的 brief 模板 JSON（只含客户可答项）")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     ap.add_argument("-q", "--quiet", action="store_true", help="只印结论行")
     args = ap.parse_args(argv)
@@ -84,6 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:                          # noqa: BLE001
         print(f"[FAIL] 理解层就挂了：{type(e).__name__}: {e}", file=sys.stderr)
         return 1
+
+    def _note(msg: str) -> None:
+        # --json 时把过程话挪到 stderr，保证 stdout 只有一份机器可读 JSON
+        print(msg, file=sys.stderr if args.json else sys.stdout)
+
+    if args.questions:
+        p = write_questions(res, args.questions)
+        _note(f"[OK] 疑问清单 → {p}"
+              f"（{len(res.questions)} 项，拦路 {len(res.blocking())} 项）")
+    if args.brief_template:
+        doc = brief_template_document(res)
+        p = write_brief_template(res, args.brief_template)
+        _note(f"[OK] brief 模板 → {p}（{len(doc['features'])} 条）")
 
     if args.json:
         print(res.to_json())

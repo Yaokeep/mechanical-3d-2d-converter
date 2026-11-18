@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -51,6 +52,28 @@ class OpenQuestion(StrEnum):
     OUT_OF_DOMAIN = "超出解释域"             # 自由曲面等（§12）
 
 
+#: 必须由人来定的疑问（`pipeline.RebuildResult.blocking` 的唯一口径）。
+#: 放在这里而不是 pipeline：问题清单/客户问答导出也要用它，避免反向依赖。
+BLOCKING_KINDS: tuple[OpenQuestion, ...] = (
+    OpenQuestion.AMBIGUOUS_FEATURE,
+    OpenQuestion.MISSING_DIMENSION,
+    OpenQuestion.INCONSISTENT_FRAME,
+    OpenQuestion.OUT_OF_DOMAIN,
+    OpenQuestion.INCONSISTENT_EXTENT,
+    OpenQuestion.BRIEF_CONFLICT,
+)
+
+#: 客户凭零件描述就能回答的疑问种类；其余默认归工程师。
+_CUSTOMER_KINDS = frozenset({OpenQuestion.MISSING_DIMENSION,
+                             OpenQuestion.AMBIGUOUS_FEATURE})
+#: detail 里出现这些词，才认为客户答得上来（孔/槽/凸台/尺寸类）。
+_CUSTOMER_HINTS = ("孔", "槽", "凸台", "凹", "深", "厚", "直径", "半径",
+                   "通", "沉", "台阶")
+#: 出现这些词说明问的是读图/制图口径，不是零件长什么样 —— 留给工程师。
+_ENGINEER_HINTS = ("投影制", "视图未定", "中心线", "轮廓环", "包围盒",
+                   "剖切位置", "断裂视图", "坐标系", "轮廓弧")
+
+
 @dataclass
 class Question:
     """一个具体的"待确认"条目。
@@ -71,6 +94,36 @@ class Question:
         if self.candidates:
             s += f"（候选：{' / '.join(str(c) for c in self.candidates)}）"
         return s
+
+    @property
+    def qid(self) -> str:
+        """稳定疑问 ID：``kind|view|detail`` 的内容哈希，与产生顺序无关。
+
+        只用于问题清单/回答文件的对应。detail 文本一变 ID 就变 —— 这是
+        有意的：旧回答不该悄悄套到新描述上（见 `questionnaire.py`）。
+        """
+        raw = f"{self.kind.value}|{self.view}|{self.detail}"
+        return "Q" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+
+    @property
+    def audience(self) -> str:
+        """``"customer"`` = 客户凭零件描述就能答；``"engineer"`` = 需要读图知识。
+
+        这是**启发式**，不是硬契约：只用于把问题清单分成两栏，答错栏
+        不会改变任何识别行为。
+        """
+        if self.kind not in _CUSTOMER_KINDS:
+            return "engineer"
+        if any(h in self.detail for h in _ENGINEER_HINTS):
+            return "engineer"
+        if any(h in self.detail for h in _CUSTOMER_HINTS):
+            return "customer"
+        return "engineer"
+
+    @property
+    def blocking(self) -> bool:
+        """是否拦路（与 `RebuildResult.blocking()` 同一口径）。"""
+        return self.kind in BLOCKING_KINDS
 
 
 @dataclass

@@ -30,7 +30,7 @@ from typing import Any
 from .conventions import Conventions, RuleCtx, run_rules
 from .evidence import coerce_brief, read_dxf
 from .features import RecognizeReport, recognize
-from .model.questions import OpenQuestion, Question, QuestionList
+from .model.questions import BLOCKING_KINDS, OpenQuestion, Question, QuestionList
 from .views import build_correspondence, detect_views, type_views
 
 __all__ = ["RebuildResult", "rebuild", "understand"]
@@ -71,10 +71,8 @@ class RebuildResult:
 
         return self.report is not None
 
-    #: 必须由人来定的疑问（`gate` 的输入口径）
-    _BLOCKING = (OpenQuestion.AMBIGUOUS_FEATURE, OpenQuestion.MISSING_DIMENSION,
-                 OpenQuestion.INCONSISTENT_FRAME, OpenQuestion.OUT_OF_DOMAIN,
-                 OpenQuestion.INCONSISTENT_EXTENT, OpenQuestion.BRIEF_CONFLICT)
+    #: 必须由人来定的疑问（口径唯一定义在 `model.questions.BLOCKING_KINDS`）
+    _BLOCKING = BLOCKING_KINDS
 
     def blocking(self) -> list:
         """拦得住发射的待确认项：类型未定的特征、缺尺寸、坐标系冲突、
@@ -89,6 +87,13 @@ class RebuildResult:
         lines = [f"图纸 {self.source}"]
         if self.report is not None:
             lines.append(self.report.describe())
+            if self.report.brief_apply is not None:
+                lines.append("  " + self.report.brief_apply.describe())
+            qs = self.questions
+            n_customer = sum(1 for q in qs if q.audience == "customer")
+            lines.append(
+                f"  客户问答：待确认 {len(qs)} 项"
+                f"（拦路 {len(self.blocking())}，客户可答 {n_customer}）")
         lines.append("—— 发射 ——")
         lines.append(f"  STEP   {'×' if self.step is None else self.step}")
         lines.append(f"  SLDPRT {'×' if self.sldprt is None else self.sldprt}")
@@ -127,8 +132,11 @@ class RebuildResult:
             "brief": brief,
             "brief_apply": brief_apply,
             "features": feats(),
-            "questions": [{"kind": q.kind.value, "view": q.view,
-                           "detail": q.detail, "candidates": list(q.candidates)}
+            "questions": [{"qid": q.qid, "kind": q.kind.value,
+                           "view": q.view, "detail": q.detail,
+                           "candidates": list(q.candidates),
+                           "audience": q.audience,
+                           "blocking": q.blocking}
                           for q in self.questions],
             "blocking": len(self.blocking()),
             "step": str(self.step) if self.step else None,

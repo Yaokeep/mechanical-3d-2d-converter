@@ -65,7 +65,7 @@ from src.rebuild.model.feature_tree import (                             # noqa:
 )
 from src.rebuild.model.geom import Axis3, Point3, Vector3                # noqa: E402
 from src.rebuild.model.geom2d import BBox2, profile_span                 # noqa: E402
-from src.rebuild.model.ids import FeatureId                              # noqa: E402
+from src.rebuild.model.ids import EvidenceRef, FeatureId                 # noqa: E402
 from src.rebuild.features import (                                       # noqa: E402
     PARAMS,
     apply_brief,
@@ -94,7 +94,11 @@ from src.rebuild.views.view_typer import (                               # noqa:
     _partners,
     _pick_front_by_extent,
 )
-from src.rebuild.pipeline import rebuild, understand                     # noqa: E402
+from src.rebuild.pipeline import RebuildResult, rebuild, understand      # noqa: E402
+from src.rebuild.questionnaire import (                                  # noqa: E402
+    brief_template_document,
+    questions_document,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -3513,6 +3517,107 @@ def test_brief() -> None:
           str(qs.resolved[-1] if qs.resolved else None))
 
 
+# ============ P. 客户问答导出（qid / audience / brief 模板） ============
+
+def test_questionnaire() -> None:
+    from types import SimpleNamespace
+
+    section("P. 客户问答导出")
+
+    # ---- P1 qid 由内容决定，与顺序无关 ----
+    qa = Question(OpenQuestion.MISSING_DIMENSION, "Ø14 孔深 9 未标注", view="V0")
+    qb = Question(OpenQuestion.MISSING_DIMENSION, "Ø14 孔深 9 未标注", view="V0")
+    qc = Question(OpenQuestion.MISSING_DIMENSION, "Ø14 孔深 9 未标注", view="V1")
+    check("P1 qid 由内容决定、与疑问顺序无关",
+          qa.qid == qb.qid and qa.qid != qc.qid and qa.qid.startswith("Q"),
+          f"{qa.qid} / {qc.qid}")
+
+    # ---- P2 audience 启发式 ----
+    role_q = Question(OpenQuestion.AMBIGUOUS_FEATURE,
+                      "这个圆是孔还是凸台未定：候选 hole/boss")
+    outline_q = Question(OpenQuestion.AMBIGUOUS_FEATURE,
+                         "基体只按视图包围盒近似；轮廓环通道不可用")
+    check("P2 audience：孔/凸台归客户，投影/轮廓环归工程师",
+          Question(OpenQuestion.MISSING_DIMENSION,
+                   "Ø14 孔深未定").audience == "customer"
+          and role_q.audience == "customer"
+          and outline_q.audience == "engineer"
+          and Question(OpenQuestion.UNKNOWN_PROJECTION,
+                       "投影制未确定").audience == "engineer",
+          f"{role_q.audience}/{outline_q.audience}")
+
+    # ---- P3 疑问清单结构 ----
+    qs = QuestionList([qa, Question(OpenQuestion.UNKNOWN_PROJECTION,
+                                    "投影制未确定")])
+    res = SimpleNamespace(source=Path("demo.dxf"), questions=qs,
+                          blocking=lambda: [qa])
+    doc = questions_document(res)
+    check("P3 疑问清单含 qid/audience/blocking/candidates",
+          doc["schema_version"] == 1 and doc["blocking_count"] == 1
+          and doc["questions"][0]["qid"] == qa.qid
+          and doc["questions"][0]["audience"] == "customer"
+          and doc["questions"][0]["blocking"] is True
+          and doc["questions"][1]["audience"] == "engineer"
+          and doc["questions"][1]["blocking"] is False,
+          str(doc["questions"]))
+
+    # ---- P4/P5 brief 模板：可回读、只用投影级读数预填 ----
+    f = Feature(
+        id=FeatureId(7),
+        type=Claim(FeatureType.HOLE, "projection:circle", Tier.PROJECTION,
+                   evidence=(EvidenceRef("A1"),)),
+        params={
+            "radius": Claim(7.0, "projection:circle", Tier.PROJECTION,
+                            evidence=(EvidenceRef("A1"),)),
+            # GUESS 的深度不许预填（模板不能把猜的变成用户确认的）
+            "depth": Claim(9.0, "projection:pair", Tier.GUESS,
+                           evidence=(EvidenceRef("A2"),)),
+        },
+        axis=Claim(Axis3(Point3(0.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0)),
+                   "projection:axis", Tier.PROJECTION,
+                   evidence=(EvidenceRef("A1"),)),
+        placement=Claim(Point3(1.0, 2.0, 3.0), "projection:place",
+                        Tier.PROJECTION, evidence=(EvidenceRef("A1"),)),
+        evidence=[EvidenceRef("A1")],
+    )
+    qs2 = QuestionList([Question(
+        OpenQuestion.MISSING_DIMENSION,
+        "图纸没给 #7.depth ⇒ 孔深未定", evidence=(EvidenceRef("A1"),))])
+    res2 = SimpleNamespace(source=Path("demo.dxf"), questions=qs2,
+                           part=Part(features=[f]), blocking=lambda: [])
+    tdoc = brief_template_document(res2)
+    b = parse_brief(tdoc)
+    entry = tdoc["features"][0]
+    check("P4 brief 模板能被 parse_brief 回读（无未知字段）",
+          len(tdoc["features"]) == 1
+          and not any("未知" in w for w in b.warnings),
+          str(b.warnings))
+    check("P5 模板只用投影级读数预填，GUESS 深度不写入",
+          entry.get("d") == 14.0 and entry.get("axis") == "y"
+          and entry.get("match_at") == [1.0, 2.0, 3.0]
+          and "depth" not in entry,
+          str(entry))
+    # 模板的位置只能写 match_at：写成 at 会让 _apply_axial 把轴向投影
+    # 当成起点（盲孔被静默挪到 0）。这里守住"at 不进模板"。
+    check("P5b 模板位置只做定位、不参与轴向起点（at 为空）",
+          "at" not in entry and b.features[0].at is None
+          and b.features[0].match_at == (1.0, 2.0, 3.0),
+          f"{entry} / at={b.features[0].at} match_at={b.features[0].match_at}")
+
+    # ---- P6 describe 里能看到 brief 账本与客户可答计数 ----
+    rep = SimpleNamespace(
+        describe=lambda: "识别出 1 个特征",
+        questions=qs,
+        brief_apply=SimpleNamespace(
+            describe=lambda: "用户 brief：匹配 1 个既有特征、新建 0 个、"
+                             "冲突 0 项、消解疑问 2 项"))
+    rr = RebuildResult(source=Path("demo.dxf"), report=rep)
+    text = rr.describe()
+    check("P6 describe 含 brief 账本与客户可答计数",
+          "用户 brief：" in text and "客户可答 1" in text,
+          text)
+
+
 # ============ 主入口 ============
 
 def main() -> int:
@@ -3534,6 +3639,7 @@ def main() -> int:
     test_face_steps()
     test_section_depth()
     test_brief()
+    test_questionnaire()
 
     print("\n" + "=" * 72)
     if _failed:
