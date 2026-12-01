@@ -14,7 +14,7 @@
  *   索引钉的是 commit，commit 里没有这个包，别人装了也没代码。
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -121,6 +121,7 @@ const index = {
   }],
 }
 
+mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, `${JSON.stringify(index, null, 2)}\n`, 'utf8')
 const spec = source.type === 'npm'
   ? `${pkg.name}@${pkg.version}`

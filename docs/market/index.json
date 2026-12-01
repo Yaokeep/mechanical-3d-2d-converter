@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "title": {
+    "en": "CAD drawing converter",
+    "zh": "机械图互转"
+  },
+  "description": {
+    "en": "DSH front end for an open mechanical drawing pipeline: DXF to STEP, STEP to three-view drawing, inspection, and model comparison.",
+    "zh": "开源的机械图纸/三维互转链的 DSH 前端：图纸转 STEP、STEP 出三视图、图纸体检、模型对比。"
+  },
+  "metadata": {
+    "categories": {
+      "cad": {
+        "title": {
+          "en": "CAD",
+          "zh": "机械 CAD"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@yaokeep/cad-converter",
+      "title": {
+        "en": "CAD drawing converter",
+        "zh": "机械图互转"
+      },
+      "description": {
+        "en": "Connects an open mechanical drawing pipeline to chat. Requires the converter repository on disk (the plugin finds it from its own location, or takes projectRoot) and a Python with pythonocc-core (probed on first use; set CAD_CONVERTER_PYTHON or config.pythonPath to choose one). Ask for something like \"turn CAD/test_simple/block_3view.dxf into STEP\": cad_dxf_to_step runs engine=csg, the production converter for any drawing, or engine=rebuild, the newer feature-based framework that refuses to emit when dimensions are missing and returns its open questions (fill them through a brief and rerun). cad_step_to_drawing projects a STEP into a three-view plus sectioned DXF (original STEP only; rebuilt models make exact HLR drop lines silently), cad_inspect_drawing checks a drawing before conversion, and cad_compare_models compares two models quantitatively. Large drawings can take minutes, and conversion never launches SolidWorks.",
+        "zh": "把开源的机械图纸/三维转换链接入对话，按路径调用、产物写到输入同目录。先决条件：插件装在「mechanical-3d-2d-converter」仓库里（或用 projectRoot 指过去），机器上有带 pythonocc-core 的解释器（首次调用自动探测，可用环境变量 CAD_CONVERTER_PYTHON 或配置 pythonPath 指定）。用法举例：「把 CAD/test_simple/block_3view.dxf 转成 STEP」→ cad_dxf_to_step（csg 走旧管线适应任意零件图；rebuild 走新框架，读不全就列疑问拒绝发射，可用 brief 补信息重跑）；cad_step_to_drawing 出三视图+剖面图（只喂原始 STEP）；cad_inspect_drawing 转换前体检图纸；cad_compare_models 定量验收两个模型。大图纸单次可能跑几分钟；转换不启动 SolidWorks。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0IiBmaWxsPSJub25lIj4KICA8IS0tIGRyYXdpbmcgc2hlZXQ6IHRocmVlIG9ydGhvZ3JhcGhpYyB2aWV3cyAtLT4KICA8cmVjdCB4PSI0IiB5PSI3IiB3aWR0aD0iMzMiIGhlaWdodD0iNTAiIHJ4PSI1IiBzdHJva2U9IiMzYjZlZjUiIHN0cm9rZS13aWR0aD0iMyIvPgogIDxyZWN0IHg9IjkuNSIgeT0iMTMuNSIgd2lkdGg9IjIyIiBoZWlnaHQ9IjkiIHJ4PSIxLjUiIHN0cm9rZT0iIzNiNmVmNSIgc3Ryb2tlLXdpZHRoPSIyIiBvcGFjaXR5PSIwLjkiLz4KICA8cmVjdCB4PSI5LjUiIHk9IjI3IiB3aWR0aD0iMjIiIGhlaWdodD0iOSIgcng9IjEuNSIgc3Ryb2tlPSIjM2I2ZWY1IiBzdHJva2Utd2lkdGg9IjIiIG9wYWNpdHk9IjAuOSIvPgogIDxyZWN0IHg9IjkuNSIgeT0iNDAuNSIgd2lkdGg9IjIyIiBoZWlnaHQ9IjkiIHJ4PSIxLjUiIHN0cm9rZT0iIzNiNmVmNSIgc3Ryb2tlLXdpZHRoPSIyIiBvcGFjaXR5PSIwLjkiLz4KICA8Y2lyY2xlIGN4PSIyMC41IiBjeT0iMTgiIHI9IjIuNCIgc3Ryb2tlPSIjM2I2ZWY1IiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDwhLS0gc29saWQ6IGlzb21ldHJpYyBibG9jayAtLT4KICA8cGF0aCBkPSJNNDkuNSAzMC41bDkgNS4ydjkuNmwtOSA1LjItOS01LjJ2LTkuNnoiIHN0cm9rZT0iIzEyYTE1MCIgc3Ryb2tlLXdpZHRoPSIyLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNNDAuNSAzNS43bDkgNS4yIDktNS4yTTQ5LjUgNDAuOXY5LjYiIHN0cm9rZT0iIzEyYTE1MCIgc3Ryb2tlLXdpZHRoPSIyLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPC9zdmc+Cg==",
+      "author": "Yaokeep",
+      "homepage": "https://github.com/Yaokeep/mechanical-3d-2d-converter/tree/master/plugins/cad-converter",
+      "repository": {
+        "url": "https://github.com/Yaokeep/mechanical-3d-2d-converter",
+        "directory": "plugins/cad-converter"
+      },
+      "metadata": {
+        "category": "cad",
+        "keywords": [
+          "dsh-plugin",
+          "dsh-bundle",
+          "cad",
+          "dxf",
+          "step",
+          "opencascade",
+          "solidworks",
+          "engineering-drawing"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796137048,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Yaokeep/mechanical-3d-2d-converter",
+            "commit": "d31ac27f234ae842287f7c396ca4c5eaac201749",
+            "path": "plugins/cad-converter"
+          },
+          "engines": {
+            "dsh": "^0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
