@@ -52,11 +52,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796137048,
+          "publishTimestamp": 1796138399,
           "source": {
             "type": "git",
             "url": "https://github.com/Yaokeep/mechanical-3d-2d-converter",
-            "commit": "d31ac27f234ae842287f7c396ca4c5eaac201749",
+            "commit": "0b73f0617cf50687868db32fc4e473ffd1f4df5d",
             "path": "plugins/cad-converter"
           },
           "engines": {
