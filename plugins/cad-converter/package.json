@@ -1,0 +1,50 @@
+{
+  "name": "@yaokeep/cad-converter",
+  "version": "0.1.0",
+  "description": "DSH front end for the mechanical 3D/2D drawing converter: DXF to STEP, STEP to three-view and sectioned DXF, drawing inspection, and quantitative model comparison.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Yaokeep",
+  "homepage": "https://github.com/Yaokeep/mechanical-3d-2d-converter/tree/master/plugins/cad-converter",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yaokeep/mechanical-3d-2d-converter.git",
+    "directory": "plugins/cad-converter"
+  },
+  "bugs": {
+    "url": "https://github.com/Yaokeep/mechanical-3d-2d-converter/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh-bundle",
+    "cad",
+    "dxf",
+    "step",
+    "opencascade",
+    "solidworks",
+    "engineering-drawing"
+  ],
+  "engines": {
+    "dsh": "^0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "bridge",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

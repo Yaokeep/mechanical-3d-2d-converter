@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "CAD drawing converter",
+    "description": "Connects an open mechanical drawing pipeline to chat. Requires the converter repository on disk (the plugin finds it from its own location, or takes projectRoot) and a Python with pythonocc-core (probed on first use; set CAD_CONVERTER_PYTHON or config.pythonPath to choose one). Ask for something like \"turn CAD/test_simple/block_3view.dxf into STEP\": cad_dxf_to_step runs engine=csg, the production converter for any drawing, or engine=rebuild, the newer feature-based framework that refuses to emit when dimensions are missing and returns its open questions (fill them through a brief and rerun). cad_step_to_drawing projects a STEP into a three-view plus sectioned DXF (original STEP only; rebuilt models make exact HLR drop lines silently), cad_inspect_drawing checks a drawing before conversion, and cad_compare_models compares two models quantitatively. Large drawings can take minutes, and conversion never launches SolidWorks.",
+    "detail": "docs/DETAIL.md"
+  }
+}
