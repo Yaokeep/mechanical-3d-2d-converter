@@ -27,9 +27,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .conventions import Conventions, RuleCtx, run_rules
+from .conventions import Conventions, ConvKind, RuleCtx, run_rules
 from .evidence import coerce_brief, read_dxf
 from .features import RecognizeReport, recognize
+from .model.feature_tree import FeatureType
 from .model.questions import BLOCKING_KINDS, OpenQuestion, Question, QuestionList
 from .views import build_correspondence, detect_views, type_views
 
@@ -359,6 +360,18 @@ def rebuild(path: str | Path, *, step: Path | None = None,
     res.drawing, res.conventions, res.correspondence, res.report = \
         d, conv, corr, rep
     part = rep.part
+    # v0.6.55: 细节记账 —— 图纸写了未注圆角/倒角，但特征树里一个 FILLET/CHAMFER
+    # 都没有时，模型就是尖角。这不是读错，是识别词汇表只覆盖两种圆角模式
+    # （顶边圆角 / 根部凹圆角），倒角还没有识别器。记账让"少了圆角"不再无声：
+    # 体积差 0.005% 的 bracket 基准有 10 个环面 + 2 个球面，重建只有 1 个环面。
+    if part is not None and conv.of_kind(ConvKind.FILLET):
+        has_edge_treat = any(
+            f.type.value in (FeatureType.FILLET, FeatureType.CHAMFER)
+            for f in part.features)
+        if not has_edge_treat:
+            res.notes.append(
+                "图纸写了未注圆角/倒角，但特征树里没有任何 FILLET/CHAMFER 特征 —— "
+                "边角按尖角建（识别侧只有顶边圆角与根部圆角两种模式，倒角尚未识别）")
     blk = res.blocking()
     if blk and not force:
         kinds = "、".join(sorted({q.kind.value for q in blk}))

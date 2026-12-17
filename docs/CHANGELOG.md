@@ -27,6 +27,33 @@ bump 全部字面量（清单见 CLAUDE.md「版本号同步」节）+ tag 打�
 
 ---
 
+## 细节丢失诊断（v0.6.55，2026-12-17）
+
+**来源**：用户反馈「边角圆形倒角、内部复杂交错孔、很多细节形状丢失」。本轮先量化、
+定位（详情 `docs/DETAIL_LOSS_20261217.md`），不改进识别算法。
+
+- **新增 `compare_detail.py`**：两个 STEP 的面类型直方图 + Torus/Sphere/Cone 明细 +
+  「基准独有」签名计数。实测 bracket 三视图：基准 Torus 10 / Sphere 2 / BSpline 9，
+  重建 Torus 1 / Sphere 0 / BSpline 0 —— 体积差 0.005%、bbox 相等，验收表看不见
+  这 9 环面 + 2 球面的丢失。基准独有签名：Torus R28.5 r3 ×2、R22.5 r3 ×2、
+  R9 r3 ×2、R6 r3 ×3、Sphere R3 ×2。
+- **核心原因**（代码定位）：圆角只有 `roundovers.py` 两条"水平层线"模式
+  （顶边/根部），门 B 把弧段/斜段排除；**没有任何识别器产生 CHAMFER**（发射器
+  `_build_chamfer` 已有）；「未注圆角/倒角」文本解析成 `FilletSpec` 但无消费者；
+  `section_bore` 的「沿轴恒定」+ `MIN_SEG`/证据门在相交处断段；`ring.py` 的
+  微边/胶合阈值吃小弧；`verify/coverage.py` 只有读取覆盖率、没有解释覆盖率，
+  丢失不产生疑问也不拦路。
+- **pipeline 记账**：`rebuild()` 在「图纸写了未注圆角、特征树里没有任何
+  FILLET/CHAMFER」时往 `res.notes` 记一条 —— 这种丢失不再无声。
+- YZYX 实测 49 特征 = 8 base + 25 hole + 11 pocket + 5 revolve（0 fillet/chamfer）；
+  20180425（技术要求「未注圆角 R2-3」）41 特征（0 fillet/chamfer）。
+
+下一步（按影响×成本）：圆角识别扩到轮廓弧（凸台顶缘/槽端）→ 角部球面 →
+倒角 → 孔相交容错 → 解释覆盖率。验收口径仍是 `verify_all.py` 全绿 +
+`compare_detail.py` 的「基准独有」计数下降。
+
+---
+
 ## 工程化与健壮性（v0.6.54，2026-12-17）
 
 **来源**：用户要求「优化整个项目」。本轮**不动转换算法**，只做三件可验证的事：
