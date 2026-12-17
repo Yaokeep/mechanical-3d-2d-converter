@@ -2,6 +2,11 @@
 
 from src.core.io.registry import BaseExporter
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.core.model.document import Document
+
 
 class StlExporter(BaseExporter):
     """STL 网格文件导出器

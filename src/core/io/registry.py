@@ -1,6 +1,9 @@
 # 机械三维二维图互转 — 文件格式注册表
 
-from typing import Type, Optional
+from typing import TYPE_CHECKING, Type, Optional
+
+if TYPE_CHECKING:
+    from src.core.model.document import Document
 
 
 class BaseImporter:

@@ -2,6 +2,11 @@
 
 from src.core.io.registry import BaseImporter
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.core.model.document import Document
+
 
 class StlImporter(BaseImporter):
     """STL 网格文件导入器

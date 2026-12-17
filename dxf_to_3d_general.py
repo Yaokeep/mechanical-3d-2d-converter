@@ -10,9 +10,12 @@
     python dxf_to_3d_general.py <输入.dxf> [输出.sldprt] [--single-view|--multi-view]
     --single-view: 强制单视图轮廓拉伸模式
     --multi-view:  强制多视图包围盒模式（旧 v2.0 行为）
+    --no-sw:       出完 STEP 就停，不尝试把 STEP 导入 SolidWorks
+                   （没装 SW / 批量跑 / 只想拿 STEP 时用，省掉 COM 连接与弹窗）
 """
 
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -204,9 +207,30 @@ def _is_skip_entity(e, lt):
     return any(k in layer for k in SKIP_LAYER_KEYWORDS)
 
 
+# ---- v0.6.54: 同一次转换里 DXF 只解析一次 ----
+# parse_dxf_edges / parse_dxf_texts / extract_dxf_annotations / detect_dxf_scale
+# 各调一次 ezdxf.readfile：2.2MB 图纸实测每遍 0.6s，四遍 ≈ 2.4s 全是重复解析。
+# 键 = (绝对路径, mtime_ns, size)：文件被改过就重读；只留最近一份，避免内存堆积。
+# 约定：这里的 Document 只读——取得后不要在上面增删实体（缓存的是同一个对象）。
+_DXF_CACHE: dict = {}
+
+
+def _read_dxf(dxf_path: str):
+    """ezdxf.readfile 的进程内缓存（同一文件同一版本只解析一次）。"""
+    p = os.path.abspath(dxf_path)
+    st = os.stat(p)
+    key = (p, st.st_mtime_ns, st.st_size)
+    doc = _DXF_CACHE.get(key)
+    if doc is None:
+        doc = ezdxf.readfile(dxf_path)
+        _DXF_CACHE.clear()
+        _DXF_CACHE[key] = doc
+    return doc
+
+
 def parse_dxf_edges(dxf_path: str) -> tuple[list[Edge], dict]:
     """从 DXF 提取所有几何实体为统一边列表。"""
-    doc = ezdxf.readfile(dxf_path)
+    doc = _read_dxf(dxf_path)
     msp = doc.modelspace()
 
     edges = []
@@ -448,7 +472,7 @@ def parse_dxf_edges(dxf_path: str) -> tuple[list[Edge], dict]:
 
 def parse_dxf_texts(dxf_path: str) -> list[dict]:
     """提取 DXF 中的文字实体，用于视图标签检测。"""
-    doc = ezdxf.readfile(dxf_path)
+    doc = _read_dxf(dxf_path)
     msp = doc.modelspace()
     texts = []
     for e in msp.query("TEXT MTEXT"):
@@ -488,7 +512,7 @@ def extract_dxf_annotations(dxf_path: str) -> dict:
             },
         }
     """
-    doc = ezdxf.readfile(dxf_path)
+    doc = _read_dxf(dxf_path)
     msp = doc.modelspace()
 
     result = {
@@ -855,7 +879,7 @@ def detect_dxf_scale(dxf_path: str) -> float:
         factor < 1 表示图纸放大了（如 2:1 图纸 → factor=0.5）
     """
     try:
-        doc = ezdxf.readfile(dxf_path)
+        doc = _read_dxf(dxf_path)
         header = doc.header
 
         # 1. $DIMLFAC — 线性标注比例因子
@@ -9747,6 +9771,7 @@ def main():
         single_view = True
     elif "--multi-view" in flags:
         single_view = False
+    no_sw = "--no-sw" in flags          # 只出 STEP，不碰 SolidWorks
 
     dxf_path = args[0] if args else sys.argv[1]
     if not Path(dxf_path).exists():
@@ -9809,6 +9834,10 @@ def main():
     print(f"STEP 文件: {step_path}")
 
     # 导入 SolidWorks
+    if no_sw:
+        print("\n--no-sw：跳过 SolidWorks 导入")
+        print(f"\n[OK] 完成！STEP: {step_path}")
+        return
     print("\n正在导入 SolidWorks ...")
     ok = import_to_solidworks(step_path, output_sldprt)
     if ok:

@@ -1,0 +1,10 @@
+# ruff 配置：固定工具口径，避免换个 ruff 版本 / 换台机器就漂移。
+# 记录（v0.6.54）：ruff check src/ → 146 告警（F821/F822 已清零，原基线 162）。
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = [".venv-py311", "tools", "CAD", "plugins"]
+
+[tool.ruff.lint]
+# 与历史口径一致：ruff 默认规则集（E4/E7/E9/F），不额外加规则
+select = ["E4", "E7", "E9", "F"]

@@ -2,6 +2,11 @@
 
 from src.core.io.registry import BaseExporter
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.core.model.document import Document
+
 
 class StepExporter(BaseExporter):
     """STEP 文件导出器

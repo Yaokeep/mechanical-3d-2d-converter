@@ -27,6 +27,54 @@ bump 全部字面量（清单见 CLAUDE.md「版本号同步」节）+ tag 打�
 
 ---
 
+## 工程化与健壮性（v0.6.54，2026-12-17）
+
+**来源**：用户要求「优化整个项目」。本轮**不动转换算法**，只做三件可验证的事：
+修掉真缺陷、去掉一次转换里重复 4 遍的 DXF 解析、把「改动后必跑」收成一条命令。
+
+### 修掉的缺陷
+
+- **`src.core.io` 整个包导入即崩**：`io/__init__.py` 导入 `DxfExporter`，而
+  `dxf_exporter.py` 定义的是 `DXFExporter`（大小写不一致）→ `ImportError`，
+  `from src.core.io import ...` 任何一处都不可用。类名统一为 `DxfExporter`
+  （与 `DxfImporter` 一致），现在 `import src.core.io` 通过。
+- **前向引用没有任何 import**（ruff F821 16 处）：`src/core/io/*` 的 `"Document"`、
+  `src/core/model/document.py` 的 `"ShapeNode"`、`recognizer.py` 的 `"HeightPlan"`
+  —— 全部补 `TYPE_CHECKING` 导入（运行时零开销）。`src/` 的 F821/F822 清零。
+- **`height_zones.__all__` 列了不存在的 `build_bands`**（`from ... import *` 会炸），删掉。
+
+### 性能：一次转换只解析一遍 DXF
+
+`convert_dxf_to_3d` 链路里 `ezdxf.readfile` 被调用 4 次（`parse_dxf_edges` /
+`parse_dxf_texts` / `extract_dxf_annotations` / `detect_dxf_scale`）。2.2MB 图纸
+实测每遍 0.6s。新增进程内缓存 `_read_dxf`：键 = (绝对路径, mtime_ns, size)，
+只保留最近一份；文件改动会重读。全文件确认解析出的 Document 只读（无
+`msp.add_` / `saveas` / `delete`），共享安全。
+
+**实测（bracket 剖面图纸 1.26MB）**：26.27s → 24.73s，体积 204,916.79、bbox
+逐位相同（缓存只是省重复解析，不改任何数值）。
+
+### 命令行
+
+- **`dxf_to_3d_general.py --no-sw`**：出完 STEP 就停，不尝试导入 SolidWorks。
+  原来 `main()` 末尾无条件调 `import_to_solidworks()`，没装 SW / 批量 / 只要 STEP
+  的场合要白等一次 COM。实测 block_3view：出 STEP、退出 0、不产生 .sldprt。
+
+### 工程化
+
+- **`verify_all.py`**：一条命令跑 selftest（577）+ 验收表（OCC 9 绿）+ 简单回归
+  （6/6）；自动设 `PYTHONIOENCODING` 与 conda 的 `Library/bin` 进 PATH（省掉手抄
+  两条环境约定），汇总每步耗时与退出码。选项：`--sw`（加 SW 表）、`--yz`
+  （YZYX 无基准验收）、`--quiet`（只印结论与失败尾部）、`--only <步骤>`。
+- **`pyproject.toml`**：固定 ruff 口径（`target-version = py311`、`line-length = 100`、
+  `extend-exclude` 掉 `.venv-py311/tools/CAD/plugins`），规则集保持默认 E4/E7/E9/F。
+  基线 162 → **146**（少的就是本轮清掉的 16 处 F821/F822）。
+
+**实测（2026-12-17，cad-occt）**：`verify_all.py` → selftest 55.2s OK /
+acceptance 31.2s OK / regression 1.6s OK（6/6）；`ruff check src/` = 146。
+
+---
+
 ## 新框架 src/rebuild/（v0.6.52，客户问答导出，2026-11-18）
 
 **来源**：用户此前问的「让客户简单地回答几个问题来确认模型」。v0.6.51 的

@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from ..evidence.brief import UserBrief
     from .brief_apply import BriefApplyReport
     from .callouts import CalloutBindings, HoleBinding
+    from .height_zones import HeightPlan
     from .revolve import RevolvePlan
 
 #: 两条轴"是同一条"的判据：垂直距离 + 方向夹角

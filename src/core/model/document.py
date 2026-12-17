@@ -2,8 +2,11 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from enum import Enum, auto
+
+if TYPE_CHECKING:
+    from src.core.model.shape_node import ShapeNode
 
 
 class DocumentState(Enum):

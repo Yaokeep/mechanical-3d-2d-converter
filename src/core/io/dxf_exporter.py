@@ -3,7 +3,7 @@
 from src.core.io.registry import BaseExporter
 
 
-class DXFExporter(BaseExporter):
+class DxfExporter(BaseExporter):
     """DXF 工程图导出器
 
     将 2D 投影数据导出为 DXF 格式，按图层组织：

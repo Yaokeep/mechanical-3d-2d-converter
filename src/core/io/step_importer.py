@@ -2,6 +2,11 @@
 
 from src.core.io.registry import BaseImporter
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.core.model.document import Document
+
 
 class StepImporter(BaseImporter):
     """STEP 文件导入器（AP203 / AP214）

@@ -55,6 +55,25 @@ python main.py
 3. **2D 转 3D**：`2D→3D 重建 → 拉伸建模` 导入 DXF 草图并拉伸为 3D 实体
 4. **导出**：`文件 → 导出` 选择目标格式（STEP/IGES/STL/DXF）
 
+> GUI 需要 PyQt6（见「环境要求」）。当前的转换主线走根目录命令行脚本，
+> 不依赖 PyQt6，见下一节。
+
+### 4. 命令行与一键验证
+
+```bash
+# 图纸 → STEP / SW（加 --no-sw 只出 STEP，不拉起 SolidWorks）
+python dxf_to_3d_general.py CAD/test_simple/block_3view.dxf out.sldprt --no-sw
+
+# STEP → 三视图 + 剖面图 DXF
+python model_to_drawing.py model.step drawing.dxf
+
+# 一键验收：重建框架 selftest + 验收表（OCC 表 9 绿）+ 简单回归（6/6）
+# 用 cad-occt 的解释器启动；脚本会自动把它的 Library/bin 加进 PATH
+python verify_all.py            # 加 --sw 跑 SW 表，--yz 跑 YZYX 无基准验收
+```
+
+开发约定与逐版本根因见 `CLAUDE.md` 与 `docs/CHANGELOG.md`。
+
 ## 项目结构
 
 ```

@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from ..evidence.dxf_reader import Drawing
     from .recognizer import RecognizeReport
 
-__all__ = ["Band", "HeightPlan", "PPGroup", "Seg", "Zone", "build_bands",
+__all__ = ["Band", "HeightPlan", "PPGroup", "Seg", "Zone",
            "decompose", "frame_lines", "side_axis_spans"]
 
 #: 剪影包络的采样步长（mm）。轮廓弧按弧长采样，故 0.3 在 r25.5 上 ≈ 0.67°
