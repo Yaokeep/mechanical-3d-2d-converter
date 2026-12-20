@@ -204,7 +204,11 @@ def main(argv: list[str] | None = None) -> int:
     if not only:
         print("  （无）")
     for k, n in sorted(only.items(), key=lambda kv: (-kv[1], kv[0])):
-        print(f"  {k:<24s} ×{n}")
+        # 带上基准里该签名的位置（最多 2 个）——签名相同≠同一张面：v0.6.58 就是
+        # 只看签名把 z=27 的根部圆角当成 z=9 的台阶口圆角（基准独有清单假性下降）。
+        centers = [d.get("center") for d in gd
+                   if f"{d['type']} {_sig(d)}" == k][:2]
+        print(f"  {k:<24s} ×{n}   基准位置 {centers}")
 
     if "--all" in flags:
         for label, ds in (("基准", gd), ("重建", bd)):
