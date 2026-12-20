@@ -77,8 +77,12 @@ def _walls(prof: Profile2, org_a: float, org_b: float, along: str,
 
 
 def top_edge_chamfers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
-                      rep: "RecognizeReport") -> list[Feature]:
-    """基体顶边的 45° 倒角（判据见模块 docstring）。"""
+                      rep: "RecognizeReport", plan=None) -> list[Feature]:
+    """基体顶边的 45° 倒角（判据见模块 docstring）。
+
+    ``plan``（HeightPlan）：给出多个顶面（基体顶 + 各抬升区顶 ``t_hi``）时，
+    倒角可以发生在任一顶面上（凸台顶边也会被 C1 倒角）。
+    """
     prof_c = base.params.get("profile")
     prof = prof_c.value if prof_c is not None else None
     dir_name = base.params["dir"].value if "dir" in base.params else None
@@ -91,6 +95,15 @@ def top_edge_chamfers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
     org_t = org.dot(axis_vec)
     base_top = org_t + float(base.params["length"].value)
     org_a, org_b = org.dot(b1v), org.dot(b2v)
+    # 倒角可能落在的顶面（模型坐标）：基体顶 + 抬升区顶
+    tops = [base_top]
+    if plan is not None:
+        seen = {round(base_top, 3)}
+        for z in (getattr(plan, "zones", None) or []):
+            t = round(float(z.t_hi), 3)
+            if t not in seen:
+                seen.add(t)
+                tops.append(float(z.t_hi))
 
     out: list[Feature] = []
     for fr in corr.frames.values():
@@ -131,7 +144,8 @@ def top_edge_chamfers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
                 hi_u, hi_t, lo_u, lo_t = u1, t1, u2, t2
             else:
                 hi_u, hi_t, lo_u, lo_t = u2, t2, u1, t1
-            if abs(hi_t - base_top) > TOP_TOL:
+            top = next((t for t in tops if abs(hi_t - t) <= TOP_TOL), None)
+            if top is None:
                 continue
             wall = next((w for w in walls if abs(w[0] - lo_u) <= WALL_TOL), None)
             if wall is None:
@@ -145,7 +159,7 @@ def top_edge_chamfers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
             else:
                 b1c, b2c = mid, u_wall
             p = (org + b1v * b1c + b2v * b2c
-                 + axis_vec * float(base.params["length"].value))
+                 + axis_vec * (top - org_t))
             point = Point3(p.x, p.y, p.z)
             ev = (str(h),)
             out.append(Feature(

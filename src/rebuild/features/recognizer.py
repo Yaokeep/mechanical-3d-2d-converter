@@ -2194,7 +2194,7 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
         roundover_feats += got
         if not got:
             # 顶边已经被圆角占用的基体不再找倒角（同一条棱只能倒一次）
-            roundover_feats += top_edge_chamfers(d, corr, b, rep)
+            roundover_feats += top_edge_chamfers(d, corr, b, rep, plan=rep.zones)
     roundover_feats += raise_root_fillets(d, corr, base, rep.zones, rep)
     for f in roundover_feats:
         f.id = FeatureId(next_id)
