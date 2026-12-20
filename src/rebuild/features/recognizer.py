@@ -2277,10 +2277,10 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
         rib_last = None
         for f in boss_ribs(d, corr, part, rep):
             f.id = part.next_id()
-            if (f.type.value == FeatureType.FILLET and rib_last is not None
-                    and list(f.depends_on) == [-1]):
+            if f.type.value == FeatureType.BASE.value:
+                rib_last = f.id
+            elif rib_last is not None and list(f.depends_on) == [-1]:
                 f.depends_on = [rib_last]
-            rib_last = f.id
             part.add(f)
         # 侧凹槽族（YZYX 式）：甲板抬升 / 深腔 / 浅腔平台 / 唇外修剪 / 壁根圆角。
         # 依据 = 俯视「隐藏壁面 + 可见唇线 + 带内端面线」+ 剖面（法向 ∥ 凹槽长轴）

@@ -1326,6 +1326,10 @@ def _fillet_root(driver: Any, f: Feature, r: float) -> str:
     """
     from ...core.sw_automation.sw_constants import swEndCondMidPlane
 
+    if _opt(f, "below", False):
+        raise SwBuildError(
+            f"特征 #{f.id}（fillet，root）below=True（基面下补料）SW 发射器尚未支持"
+            "（OCC 侧已支持）")
     ax_c = f.placement
     ax = ax_c.value if ax_c is not None else None
     if not isinstance(ax, Axis3):
@@ -1428,6 +1432,10 @@ def _build_fillet(driver: Any, f: Feature, part: Part) -> str:
         return _fillet_top_round(driver, f, part, radius)
     if mode == "root":
         return _fillet_root(driver, f, radius)
+    if mode == "bottom_round":
+        raise SwBuildError(
+            f"特征 #{f.id}（fillet，bottom_round）SW 发射器尚未支持"
+            "（OCC 侧已支持）")
     if mode == "end_round":
         raise SwBuildError(
             f"特征 #{f.id}（fillet，end_round）SW 发射器尚未支持"

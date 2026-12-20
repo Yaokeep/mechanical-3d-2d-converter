@@ -27,7 +27,7 @@ from ..model.feature_tree import Feature, FeatureType
 from ..model.geom import Point3
 from ..model.geom2d import Point2, Profile2, ProfileSeg2
 from ..model.ids import FeatureId
-from .library import ir_point, mk_claim
+from .library import axis_from_point, ir_point, mk_claim
 from .roundovers import _level_runs
 
 if TYPE_CHECKING:
@@ -226,4 +226,76 @@ def boss_ribs(d: "Drawing", corr: "CorrespondenceResult",
         # 从占位 -1 改成 rib 的实际 id（见 recognizer 的写回循环）。
         out.append(rib)
         out.append(top)
+        # 底缘圆角（v0.6.83）：与顶缘同段号，mode=bottom_round（刀向下扫）
+        bottom = Feature(
+            id=FeatureId(-1),
+            type=Claim(FeatureType.FILLET, "projection:boss_rib_bottom_round",
+                       Tier.PROJECTION, ev),
+            params={
+                "radius": mk_claim(r_arc, "projection:boss_rib_bottom_round",
+                                   Tier.PROJECTION, ev),
+                "mode": mk_claim("bottom_round",
+                                 "projection:boss_rib_bottom_round",
+                                 Tier.PROJECTION, ev),
+                "segments": mk_claim((0, 2, 3), "projection:boss_rib_bottom_round",
+                                     Tier.PROJECTION, ev),
+            },
+            placement=Claim(origin, "projection:boss_rib_bottom_round",
+                            Tier.PROJECTION, ev),
+            depends_on=[rib.id],
+            source_view=fe.view_id, evidence=list(ev),
+        )
+        out.append(bottom)
+        # 台体底面与盘壁的内角凹圆角（R = 盘壁 + r；gold 是 R28.5 环面）：
+        # 找「圆过台体角点」的基体圆弧（盘），绕其轴在台体 y 跨度内补一圈。
+        for g in part.features:
+            if g.type.value != FeatureType.BASE.value or g.id == rib.id:
+                continue
+            pc = (g.params or {}).get("profile")
+            pv = pc.value if pc is not None else None
+            if not isinstance(pv, Profile2):
+                continue
+            arcs = [s for s in pv.segments if s.kind == "arc" and s.center is not None]
+            if not arcs:
+                continue
+            c = arcs[0].center
+            rad = float(arcs[0].radius)
+            if rad <= r_arc:
+                continue
+            corners_x = [q.x for q in (Point2(bx0, by0), Point2(bx1, by0),
+                                       Point2(bx1, by1), Point2(bx0, by1))]
+            # 台体的外角（远离凸台轴的那两个）应落在盘壁上
+            d_y = abs(by0 - c.y)
+            if d_y >= rad:
+                continue
+            if abs(math.hypot(x_lo - c.x, d_y) - rad) > 0.6:
+                continue
+            half = math.degrees(math.asin(min(1.0, d_y / rad)))
+            center = ir_point(Point3(0.0, 0.0, 0.0), "z", c.x, c.y, z0)
+            rtheta = (-half, half)
+            root = Feature(
+                id=FeatureId(-1),
+                type=Claim(FeatureType.FILLET, "projection:boss_rib_root_round",
+                           Tier.PROJECTION, ev),
+                params={
+                    "radius": mk_claim(r_arc, "projection:boss_rib_root_round",
+                                       Tier.PROJECTION, ev),
+                    "mode": mk_claim("root", "projection:boss_rib_root_round",
+                                     Tier.PROJECTION, ev),
+                    "below": mk_claim(True, "projection:boss_rib_root_round",
+                                      Tier.PROJECTION, ev),
+                    "wall_r": mk_claim(rad, "projection:boss_rib_root_round",
+                                       Tier.PROJECTION, ev),
+                    "theta_deg": mk_claim(rtheta,
+                                          "projection:boss_rib_root_round",
+                                          Tier.PROJECTION, ev),
+                },
+                placement=Claim(axis_from_point(center, "z"),
+                                "projection:boss_rib_root_round",
+                                Tier.PROJECTION, ev),
+                depends_on=[rib.id],
+                source_view=fe.view_id, evidence=list(ev),
+            )
+            out.append(root)
+            break
     return out

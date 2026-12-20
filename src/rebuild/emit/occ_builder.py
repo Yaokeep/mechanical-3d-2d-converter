@@ -1845,18 +1845,22 @@ def _fillet_section(o: Point3, ea: Vector3, eb: Vector3, r: float, *,
 
 
 def _top_round_tool(org: Point3, b1v: Vector3, b2v: Vector3, axis: Vector3,
-                    s: ProfileSeg2, t_z0: float, r: float, ccw: bool):
+                    s: ProfileSeg2, t_z0: float, r: float, ccw: bool,
+                    down: bool = False):
     """轮廓一段（直线/弧）的凸圆角刀 —— 逐段**精确**扫掠（不近似、不圆角核）。
 
     直线段沿其方向 ``MakePrism``；圆弧段绕弧心竖轴 ``MakeRevol`` 角跨度。
     两者都还原成真圆弧边（`BRepFilletAPI` 在本零件任何子集上 IsDone=False，
     见 `features/roundovers.py` 模块 docstring）。
+
+    ``down=True``：刀朝 −axis 那一侧扫（基体**底**缘的凸圆角，v0.6.83）。
     """
     def p_in(px: float, py: float) -> Point3:
         """轮廓局部 2D → placement 平面内的模型点。"""
         return org + b1v * px + b2v * py
 
     sgn = 1.0 if ccw else -1.0                  # 环 CCW ⇒ 材料在行进左方
+    eb = Vector3(-axis.x, -axis.y, -axis.z) if down else axis
     if s.is_arc:
         cx, cy = s.center.x, s.center.y
         rad = math.hypot(s.p1.x - cx, s.p1.y - cy)
@@ -1866,7 +1870,7 @@ def _top_round_tool(org: Point3, b1v: Vector3, b2v: Vector3, axis: Vector3,
         # 弧自转方向与环同 ⇒ 凸角（材料朝圆心）；反向 ⇒ 凹角（材料背圆心）
         m = 1.0 if s.ccw == ccw else -1.0
         ea = b1v * (-ux * m) + b2v * (-uy * m)
-        face = _fillet_section(p_in(s.p1.x, s.p1.y) + axis * t_z0, ea, axis,
+        face = _fillet_section(p_in(s.p1.x, s.p1.y) + axis * t_z0, ea, eb,
                                r, add=False)
         c3 = p_in(cx, cy) + axis * t_z0
         span = ((s.ea - s.sa) % (2 * math.pi)) if s.ccw else \
@@ -1880,7 +1884,7 @@ def _top_round_tool(org: Point3, b1v: Vector3, b2v: Vector3, axis: Vector3,
         raise OccBuildError("轮廓线段长度退化，无法生成圆角刀")
     tx, ty = dx / ln, dy / ln
     ea = b1v * (-ty * sgn) + b2v * (tx * sgn)
-    face = _fillet_section(p_in(s.p1.x, s.p1.y) + axis * t_z0, ea, axis,
+    face = _fillet_section(p_in(s.p1.x, s.p1.y) + axis * t_z0, ea, eb,
                            r, add=False)
     vec = b1v * (tx * ln) + b2v * (ty * ln)
     return BRepPrimAPI_MakePrism(face, gp_Vec(vec.x, vec.y, vec.z)).Shape(), \
@@ -1959,10 +1963,12 @@ def _fillet_top_round(shape: Any, f: Feature, part: Part, r: float,
             f"特征 #{f.id}（fillet，top_round）的基体 #{base.id} "
             f"placement 不是点（{type(org).__name__}）—— 轮廓坐标相对它")
     length = float(base.params["length"].value)
-    t_z0 = length - r                     # 切线面相对 placement 平面的轴向距离
-    if t_z0 < 0.0:
+    mode = _opt(f, "mode", None)
+    down = mode == "bottom_round"
+    t_z0 = r if down else length - r      # 切线面相对 placement 平面的轴向距离
+    if r > length:
         raise OccBuildError(
-            f"特征 #{f.id}（fillet，top_round）R{r:g} > 基体高 {length:g}")
+            f"特征 #{f.id}（fillet，{mode or 'top_round'}）R{r:g} > 基体高 {length:g}")
     idx = _opt(f, "segments", None)
     if not idx:
         raise OccBuildError(
@@ -1977,7 +1983,8 @@ def _fillet_top_round(shape: Any, f: Feature, part: Part, r: float,
             raise OccBuildError(
                 f"特征 #{f.id}（fillet，top_round）段号 {k} 越界"
                 f"（轮廓 {len(segs)} 段）")
-        tool, info = _top_round_tool(org, b1v, b2v, axis, segs[k], t_z0, r, ccw)
+        tool, info = _top_round_tool(org, b1v, b2v, axis, segs[k], t_z0, r, ccw,
+                                     down=down)
         tools.append(tool)
         why.append(f"#{k} {info}")
     cutter = tools[0]
@@ -1991,7 +1998,10 @@ def _fillet_top_round(shape: Any, f: Feature, part: Part, r: float,
         cutter = op.Shape()
         fused += 1
     # 刀避让：抬升体自己轮廓内的材料不归基体顶边（见 `_mate_prisms` docstring）
-    prisms, notes = _mate_prisms(f, part, base.id, org, axis, t_z0, t_z0 + r)
+    if down:
+        prisms, notes = _mate_prisms(f, part, base.id, org, axis, 0.0, t_z0)
+    else:
+        prisms, notes = _mate_prisms(f, part, base.id, org, axis, t_z0, t_z0 + r)
     for k, p in enumerate(prisms):
         op = BRepAlgoAPI_Cut(cutter, p)
         if not op.IsDone():
@@ -2001,7 +2011,8 @@ def _fillet_top_round(shape: Any, f: Feature, part: Part, r: float,
         cutter = op.Shape()
     avoid = f"，避让 {'、'.join(notes)}" if notes else ""
     out = _cut(shape, cutter, f, validate)
-    return out, (f"fillet R{r:g} 顶边（切线面 t={t_z0:g}，"
+    edge = "底边" if down else "顶边"
+    return out, (f"fillet R{r:g} {edge}（切线面 t={t_z0:g}，"
                  f"{len(tools)} 段：{'、'.join(why)}{avoid}）")
 
 
@@ -2038,11 +2049,14 @@ def _fillet_root(shape: Any, f: Feature, r: float,
     b1v, b2v = basis_of(d)                # 与 library.profile_plane 同一约定
     rad = b1v * math.cos(math.radians(t0)) + b2v * math.sin(math.radians(t0))
     o_wall = o + rad * wall_r             # 壁上的 (a=0, b=0) 点
-    face = _fillet_section(o_wall, rad, d, r, add=True)
+    # below=True：圆角补在基面**之下**（台体底与盘壁的内角，v0.6.83）
+    below = bool(_opt(f, "below", False))
+    eb = Vector3(-d.x, -d.y, -d.z) if below else d
+    face = _fillet_section(o_wall, rad, eb, r, add=True)
     line = gp_Ax1(gp_Pnt(o.x, o.y, o.z), gp_Dir(d.x, d.y, d.z))
     tool = BRepPrimAPI_MakeRevol(face, line, math.radians(span)).Shape()
     out = _add_material(shape, tool, f, validate)
-    return out, (f"fillet R{r:g} 根部（壁 r{wall_r:g}，角域 "
+    return out, (f"fillet R{r:g} 根部{'（基面下）' if below else ''}（壁 r{wall_r:g}，角域 "
                  f"{t0:.2f}°..{t1:.2f}°）")
 
 
@@ -2123,7 +2137,7 @@ def _build_fillet(shape: Any, f: Feature, part: Part,
     if shape is None:
         raise OccBuildError(f"特征 #{f.id}（fillet）没有基体可倒圆")
     mode = _opt(f, "mode", None)
-    if mode == "top_round":
+    if mode in ("top_round", "bottom_round"):
         return _fillet_top_round(shape, f, part, r, validate)
     if mode == "root":
         return _fillet_root(shape, f, r, validate)
