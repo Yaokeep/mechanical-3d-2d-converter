@@ -77,7 +77,8 @@ from typing import Any, Callable
 from OCC.Core.Bnd import Bnd_Box
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCC.Core.BRepAlgoAPI import (BRepAlgoAPI_Common, BRepAlgoAPI_Cut,
+                                  BRepAlgoAPI_Fuse)
 from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import (BRepBuilderAPI_Copy,
                                      BRepBuilderAPI_MakeEdge,
@@ -2076,6 +2077,18 @@ def _fillet_root(shape: Any, f: Feature, r: float,
     face = _fillet_section(o_wall, rad, eb, r, add=True)
     line = gp_Ax1(gp_Pnt(o.x, o.y, o.z), gp_Dir(d.x, d.y, d.z))
     tool = BRepPrimAPI_MakeRevol(face, line, math.radians(span)).Shape()
+    clip = _opt(f, "clip", None)      # (x0,x1,y0,y1,z0,z1)：把回转刀裁进台体范围
+    if clip is not None:
+        box = BRepPrimAPI_MakeBox(gp_Pnt(float(clip[0]), float(clip[2]),
+                                         float(clip[4])),
+                                  gp_Pnt(float(clip[1]), float(clip[3]),
+                                         float(clip[5]))).Shape()
+        op = BRepAlgoAPI_Common(tool, box)
+        op.Build()
+        if not op.IsDone():
+            raise OccBuildError(
+                f"特征 #{f.id}（fillet，root）clip 裁刀布尔失败")
+        tool = op.Shape()
     out = _add_material(shape, tool, f, validate)
     return out, (f"fillet R{r:g} 根部{'（基面下）' if below else ''}（壁 r{wall_r:g}，角域 "
                  f"{t0:.2f}°..{t1:.2f}°）")

@@ -279,6 +279,11 @@ def boss_ribs(d: "Drawing", corr: "CorrespondenceResult",
             half = math.degrees(math.asin(min(1.0, d_y / rad)))
             center = ir_point(Point3(0.0, 0.0, 0.0), "z", c.x, c.y, z0)
             rtheta = (-half, half)
+            # 回转刀裁进台体范围（(x0,x1,y0,y1,z0,z1)）——不然圆角外缘会伸出
+            # 台体 y 端面 1.17mm（θ=23° 时半径 28.5 的外缘 = ±11.17）。
+            clip_box = ((x_lo, x_hi, t0, t0 + h, z0 - r_arc, z_top)
+                        if dir_name == "y"
+                        else (t0, t0 + h, x_lo, x_hi, z0 - r_arc, z_top))
             root = Feature(
                 id=FeatureId(-1),
                 type=Claim(FeatureType.FILLET, "projection:boss_rib_root_round",
@@ -295,6 +300,8 @@ def boss_ribs(d: "Drawing", corr: "CorrespondenceResult",
                     "theta_deg": mk_claim(rtheta,
                                           "projection:boss_rib_root_round",
                                           Tier.PROJECTION, ev),
+                    "clip": mk_claim(clip_box, "projection:boss_rib_root_round",
+                                     Tier.PROJECTION, ev),
                 },
                 placement=Claim(axis_from_point(center, "z"),
                                 "projection:boss_rib_root_round",
