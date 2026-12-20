@@ -112,9 +112,16 @@ def _area(face) -> float:
 
 
 def faces(path: str, fuse: bool = True) -> tuple[Counter, list[dict]]:
-    """返回 (面类型计数, 圆角/倒角面明细)。"""
+    """返回 (面类型计数, 圆角/倒角面明细)。
+
+    明细包含 Torus/Sphere/Cone（签名匹配用），以及 **BSpline 过渡面**（只列位置与
+    面积：基准的相贯线过渡常被 CAD 切成 BSpline 片，重建没有——v0.6.72 起列出供定位）。
+    """
+    from OCC.Core.Bnd import Bnd_Box
     from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
-    from OCC.Core.GeomAbs import GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus
+    from OCC.Core.BRepBndLib import brepbndlib
+    from OCC.Core.GeomAbs import (GeomAbs_BSplineSurface, GeomAbs_Cone,
+                                  GeomAbs_Sphere, GeomAbs_Torus)
     from OCC.Core.TopAbs import TopAbs_FACE
     from OCC.Core.TopExp import TopExp_Explorer
 
@@ -149,6 +156,16 @@ def faces(path: str, fuse: bool = True) -> tuple[Counter, list[dict]]:
                            radius=round(k.RefRadius(), 2))
                 rec["center"] = [round(c.X(), 1), round(c.Y(), 1), round(c.Z(), 1)]
             details.append(rec)
+        elif kind == GeomAbs_BSplineSurface:
+            bb = Bnd_Box()
+            brepbndlib.Add(face, bb)
+            x1, y1, z1, x2, y2, z2 = bb.Get()
+            rec = {"type": "BSpline", "area": round(_area(face), 1),
+                   "center": [round((x1 + x2) / 2, 1), round((y1 + y2) / 2, 1),
+                              round((z1 + z2) / 2, 1)],
+                   "bbox": [round(x1, 1), round(y1, 1), round(z1, 1),
+                            round(x2, 1), round(y2, 1), round(z2, 1)]}
+            details.append(rec)
         exp.Next()
     return hist, details
 
@@ -158,6 +175,8 @@ def _sig(d: dict) -> str:
         return f"R{d['major']:g} r{d['minor']:g}"
     if d["type"] == "Sphere":
         return f"R{d['radius']:g}"
+    if d["type"] == "BSpline":
+        return f"a≈{d['area']:g}"
     return f"{d['angle_deg']:g}°"
 
 
