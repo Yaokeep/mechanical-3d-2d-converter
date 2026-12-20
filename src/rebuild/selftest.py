@@ -1472,6 +1472,13 @@ def test_features() -> None:
           "凸台端面圆角（r9）+ 月牙缺口/张缝/销孔；r9 拒发、剖面标题不建孤儿）",
           len(rep_b.part.features) == 12,
           str([(str(f.id), f.type.value) for f in rep_b.part.features]))
+    er = [f for f in rep_b.part.features
+          if f.type.value == "fillet" and f.params.get("mode") is not None
+          and f.params["mode"].value == "end_round"]
+    check("凸台端面圆角：end_round R3 挂在 r12 凸台上（depends_on=该凸台）",
+          len(er) == 1 and er[0].params["radius"].value == 3.0
+          and er[0].params["wall_r"].value == 12.0,
+          str([(f.id, f.params.get("mode").value) for f in er]))
     base = rep_b.part.features[0]
     check("基体降到 z[2,24]（高 22）——高度分解已生效（不再是沿 z 拉伸 44）",
           base.type.value == "base" and base.params["dir"].value == "z"
@@ -2235,6 +2242,12 @@ def test_pipeline() -> None:
     check("to_json 可解析且特征数一致",
           len(js["features"]) == len(r.part.features)
           and js["source"].endswith("block_3view.dxf"))
+    from .verify.coverage import ExplainCoverage, explain_coverage
+    ec = explain_coverage(r.drawing, r.part)
+    check("解释覆盖率下界：block_3view 16 个轮廓图元、7 个被特征引用",
+          isinstance(ec, ExplainCoverage) and ec.n_contours == 16
+          and ec.n_referenced == 7 and ec.by_role.get("visible") == 16,
+          f"{ec.n_referenced}/{ec.n_contours} {ec.by_role}")
 
     # ---- I5 发射闸门：**类型未定也算拦路**（发射器据此拒绝） ----
     # 这是"知道该拒绝"的硬判据：孔还是凸台没定的特征，radius/depth 却可能是
