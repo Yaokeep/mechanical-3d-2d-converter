@@ -95,8 +95,9 @@ from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_Make
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 from OCC.Core.BRepTools import breptools
-from OCC.Core.BRepPrimAPI import (BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder,
-                                  BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol)
+from OCC.Core.BRepPrimAPI import (BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone,
+                                  BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism,
+                                  BRepPrimAPI_MakeRevol, BRepPrimAPI_MakeSphere)
 from OCC.Core.GC import GC_MakeArcOfCircle
 from OCC.Core.GProp import GProp_GProps
 from OCC.Core.Geom import Geom_Circle
@@ -2139,6 +2140,41 @@ def _fillet_end_round(shape: Any, f: Feature, part: Part, r: float,
     return out, f"fillet R{r:g} 凸台端面（r{R:g}，两端）"
 
 
+def _fillet_corner_ball(shape: Any, f: Feature, r: float,
+                        validate: bool) -> tuple[Any, str]:
+    """``mode="corner_ball"``：两条圆角在角部相交处的**球角**（滚球角）。
+
+    参数 ``balls``：((cx,cy,cz), (x0,x1,y0,y1,z0,z1)) 列表 —— 球心 + 角隅小盒。
+    刀 = 角隅小盒 − 球（盒子里球外的部分），切掉后角部就剩球面（滚球角）。
+    """
+    balls = _opt(f, "balls", None)
+    if not balls:
+        raise OccBuildError(
+            f"特征 #{f.id}（fillet，corner_ball）缺 `balls`（球心 + 角隅盒）")
+    tools: list[Any] = []
+    for item in balls:
+        (cx, cy, cz), (x0, x1, y0, y1, z0, z1) = item
+        box = BRepPrimAPI_MakeBox(gp_Pnt(float(x0), float(y0), float(z0)),
+                                  gp_Pnt(float(x1), float(y1), float(z1))).Shape()
+        sph = BRepPrimAPI_MakeSphere(gp_Pnt(float(cx), float(cy), float(cz)),
+                                     r).Shape()
+        op = BRepAlgoAPI_Cut(box, sph)
+        op.Build()
+        if not op.IsDone():
+            raise OccBuildError(
+                f"特征 #{f.id}（fillet，corner_ball）角隅盒−球 布尔失败")
+        tools.append(op.Shape())
+    cutter = tools[0]
+    for t in tools[1:]:
+        op = BRepAlgoAPI_Fuse(cutter, t)
+        if not op.IsDone():
+            raise OccBuildError(
+                f"特征 #{f.id}（fillet，corner_ball）角球刀 Fuse 失败")
+        cutter = op.Shape()
+    out = _cut(shape, cutter, f, validate)
+    return out, f"fillet R{r:g} 角球 ×{len(tools)}"
+
+
 def _build_fillet(shape: Any, f: Feature, part: Part,
                   validate: bool) -> tuple[Any, str]:
     """FILLET 三条腿：棱上点选棱（默认）/ 顶边凸圆角 / 根部凹圆角。
@@ -2158,6 +2194,8 @@ def _build_fillet(shape: Any, f: Feature, part: Part,
         return _fillet_root(shape, f, r, validate)
     if mode == "end_round":
         return _fillet_end_round(shape, f, part, r, validate)
+    if mode == "corner_ball":
+        return _fillet_corner_ball(shape, f, r, validate)
     if mode is not None:
         raise OccBuildError(
             f"特征 #{f.id}（fillet）mode={mode!r} 未知（只有 None/top_round/root/end_round）")

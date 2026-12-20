@@ -246,6 +246,12 @@ def boss_ribs(d: "Drawing", corr: "CorrespondenceResult",
             source_view=fe.view_id, evidence=list(ev),
         )
         out.append(bottom)
+        # ⚠ 角球（corner_ball）试过（v0.6.86）—— **不建**：gold 的角不是「角隅盒−球」。
+        # 验收的点探针 挂耳点 (145.57,9.38,31.35) gold = (185.67,160.48,33.35) drg
+        # 期望 IN：它在球外（距球心 3.64 > 3）却仍是材料 ⇒ gold 的角保留了两条
+        # 圆角柱面交出的材料，不是被球削掉的；我们的 ball 一砍就把这点切没了
+        # （acceptance 挂耳点 IN→OUT）。compare_detail 里 Sphere ×2 的"位置匹配"
+        # 只说明面在、不说明材料对。发射器的 corner_ball 模式保留（形态另议）。
         # 台体底面与盘壁的内角凹圆角（R = 盘壁 + r；gold 是 R28.5 环面）：
         # 找「圆过台体角点」的基体圆弧（盘），绕其轴在台体 y 跨度内补一圈。
         for g in part.features:
