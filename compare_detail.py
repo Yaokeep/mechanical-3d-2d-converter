@@ -172,6 +172,58 @@ def _only(gold: list[dict], built: list[dict]) -> Counter:
     return out
 
 
+def _match(gold: list[dict], built: list[dict], tol: float = 2.0):
+    """按（签名 + 位置）一对一匹配：先投票找平移，再在容差内贪心配对。
+
+    返回 (offset, 匹配数, 基准未匹配列表, 重建多余列表)。位置用面中心
+    （环面/球面/锥面 Location）Chebyshev 距离 ≤ tol 判同。
+    """
+    from collections import defaultdict
+    gk: dict[str, list[dict]] = defaultdict(list)
+    bk: dict[str, list[dict]] = defaultdict(list)
+    for d in gold:
+        gk[f"{d['type']} {_sig(d)}"].append(d)
+    for d in built:
+        bk[f"{d['type']} {_sig(d)}"].append(d)
+    votes: Counter = Counter()
+    for k in set(gk) & set(bk):
+        for g in gk[k]:
+            for b in bk[k]:
+                votes[tuple(round(b["center"][i] - g["center"][i], 1)
+                            for i in range(3))] += 1
+    if not votes:
+        return (0.0, 0.0, 0.0), 0, list(gold), list(built)
+    offset = max(votes.items(), key=lambda kv: kv[1])[0]
+    matched = 0
+    gold_un: list[dict] = []
+    built_un: list[dict] = []
+    for k, gs in gk.items():
+        bs = bk.get(k, [])
+        used = [False] * len(bs)
+        for g in gs:
+            best, best_d = None, tol
+            for j, b in enumerate(bs):
+                if used[j]:
+                    continue
+                d = max(abs(b["center"][i] - (g["center"][i] + offset[i]))
+                        for i in range(3))
+                if d <= best_d:
+                    best, best_d = j, d
+            if best is None:
+                gold_un.append(g)
+            else:
+                used[best] = True
+                matched += 1
+        for j, b in enumerate(bs):
+            if not used[j]:
+                built_un.append(b)
+    return offset, matched, gold_un, built_un
+
+
+def _fmt_face(d: dict) -> str:
+    return f"{d['type']} {_sig(d)} @ {d.get('center')}"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     flags = {a for a in args if a.startswith("--")}
@@ -183,10 +235,16 @@ def main(argv: list[str] | None = None) -> int:
     fuse = "--no-fuse" not in flags
     gh, gd = faces(paths[0], fuse=fuse)
     bh, bd = faces(paths[1], fuse=fuse)
+    do_match = "--no-pos" not in flags
+    offset, n_match, g_un, b_un = (_match(gd, bd) if do_match else
+                                   ((0.0, 0.0, 0.0), 0, [], []))
     if "--json" in flags:
         print(json.dumps({"gold": {"hist": dict(gh), "details": gd},
                           "rebuilt": {"hist": dict(bh), "details": bd},
-                          "gold_only": dict(_only(gd, bd))},
+                          "gold_only": dict(_only(gd, bd)),
+                          "match": {"offset": list(offset), "matched": n_match,
+                                    "gold_unmatched": [_fmt_face(d) for d in g_un],
+                                    "rebuilt_extra": [_fmt_face(d) for d in b_un]}},
                          ensure_ascii=False, indent=2))
         return 0
 
@@ -209,6 +267,14 @@ def main(argv: list[str] | None = None) -> int:
         centers = [d.get("center") for d in gd
                    if f"{d['type']} {_sig(d)}" == k][:2]
         print(f"  {k:<24s} ×{n}   基准位置 {centers}")
+
+    if do_match:
+        print(f"\n位置匹配（自动平移 = ({offset[0]:g}, {offset[1]:g}, {offset[2]:g})，"
+              f"容差 2mm）：匹配 {n_match}；基准未匹配 {len(g_un)}；重建多余 {len(b_un)}")
+        for d in g_un:
+            print("   基准未匹配:", _fmt_face(d))
+        for d in b_un:
+            print("   重建多余  :", _fmt_face(d))
 
     if "--all" in flags:
         for label, ds in (("基准", gd), ("重建", bd)):
