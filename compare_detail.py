@@ -170,8 +170,11 @@ def faces(path: str, fuse: bool = True) -> tuple[Counter, list[dict]]:
     return hist, details
 
 
-def _planes(path: str, fuse: bool = True) -> dict[float, float]:
-    """水平面（法向 ±z）按高度汇总面积：暴露「基准有而重建没有的台阶/台面」。"""
+def _planes(path: str, fuse: bool = True) -> dict[float, list]:
+    """水平面（法向 ±z）按高度汇总：``z -> [面积, xmin, ymin, xmax, ymax]``。
+
+    暴露「基准有而重建没有的台阶/台面」，并给出它们的平面范围。
+    """
     from OCC.Core.Bnd import Bnd_Box
     from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
     from OCC.Core.BRepBndLib import brepbndlib
@@ -179,7 +182,7 @@ def _planes(path: str, fuse: bool = True) -> dict[float, float]:
     from OCC.Core.TopAbs import TopAbs_FACE
     from OCC.Core.TopExp import TopExp_Explorer
     shape = _load(path, fuse=fuse)
-    out: dict[float, float] = {}
+    out: dict[float, list] = {}
     exp = TopExp_Explorer(shape, TopAbs_FACE)
     while exp.More():
         face = exp.Current()
@@ -189,10 +192,19 @@ def _planes(path: str, fuse: bool = True) -> dict[float, float]:
             if abs(n.Z()) > 0.99:
                 bb = Bnd_Box()
                 brepbndlib.Add(face, bb)
-                _, _, z1, _, _, z2 = bb.Get()
+                x1, y1, z1, x2, y2, z2 = bb.Get()
                 if abs(z2 - z1) < 0.05:
                     key = round((z1 + z2) / 2.0, 1)
-                    out[key] = out.get(key, 0.0) + _area(face)
+                    area = _area(face)
+                    cur = out.get(key)
+                    if cur is None:
+                        out[key] = [area, x1, y1, x2, y2]
+                    else:
+                        cur[0] += area
+                        cur[1] = min(cur[1], x1)
+                        cur[2] = min(cur[2], y1)
+                        cur[3] = max(cur[3], x2)
+                        cur[4] = max(cur[4], y2)
         exp.Next()
     return out
 
@@ -327,12 +339,20 @@ def main(argv: list[str] | None = None) -> int:
         bp = _planes(paths[1], fuse=fuse)
         if do_match:
             # 基准与重建常差一个平移（bracket 是 z+2）：先把基准高度对齐再比
-            gp = {round(z + offset[2], 1): a for z, a in gp.items()}
+            gp = {round(z + offset[2], 1): v for z, v in gp.items()}
         print("\n水平面按高度（面积 mm²；← = 差超过 max(2, 10%)）:")
         for z in sorted(set(gp) | set(bp)):
-            g, b = gp.get(z, 0.0), bp.get(z, 0.0)
+            gv, bv = gp.get(z), bp.get(z)
+            g = gv[0] if gv else 0.0
+            b = bv[0] if bv else 0.0
             flag = "  ←" if abs(g - b) > max(2.0, 0.1 * max(g, b)) else ""
             print(f"  z={z:6.1f}  基准 {g:9.1f}  重建 {b:9.1f}{flag}")
+            if flag:
+                dx, dy = (offset[0], offset[1]) if do_match else (0.0, 0.0)
+                for label, vv in (("基准", gv), ("重建", bv)):
+                    if vv:
+                        print(f"      {label} bbox=({vv[1] + dx:.1f},{vv[2] + dy:.1f})"
+                              f"-({vv[3] + dx:.1f},{vv[4] + dy:.1f})")
 
     if "--all" in flags:
         for label, ds in (("基准", gd), ("重建", bd)):
