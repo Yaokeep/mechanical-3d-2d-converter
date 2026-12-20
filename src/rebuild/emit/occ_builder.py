@@ -1894,7 +1894,7 @@ def _top_round_tool(org: Point3, b1v: Vector3, b2v: Vector3, axis: Vector3,
 
 
 def _mate_prisms(f: Feature, part: Part, base_id: FeatureId, org: Point3,
-                 axis: Vector3, t_lo: float, t_hi: float):
+                 axis: Vector3, t_lo: float, t_hi: float, cut_ids=None):
     """树里**别的**加料特征（BASE/BOSS、轴与刀平行）沿轴拉成棱柱 —— 供刀避让。
 
     刀（棱柱/回转体）不认材料归谁：切削域内一概切掉。可**抬升体落在自己轮廓
@@ -1946,7 +1946,35 @@ def _mate_prisms(f: Feature, part: Part, base_id: FeatureId, org: Point3,
         t0 -= 1.0
         t1 += 1.0
         face = _profile_face(g, c.value, t0, "避让棱柱")
-        prisms.append(_extrude(face, d_g, t1 - t0, g, "避让棱柱"))
+        prism = _extrude(face, d_g, t1 - t0, g, "避让棱柱")
+        # 扣掉已经发生过的切除（v0.6.90）：伙伴的轮廓是原始轮廓 —— 被 pocket
+        # 切掉的区域不该还挡着刀（台体 x>188.4 那段的底缘圆角就是被已切的板
+        # 轮廓挡住没切）。
+        for cid in (cut_ids or ()):
+            cut = next((x for x in part.features if x.id == cid), None)
+            if cut is None:
+                continue
+            cp = cut.params or {}
+            prof_c = cp.get("profile")
+            a, dpt = cp.get("axial_at"), cp.get("depth")
+            if prof_c is None or a is None or dpt is None:
+                continue
+            pv = prof_c.value
+            if not isinstance(pv, Profile2):
+                continue
+            c0 = float(a.value)
+            c1 = c0 + float(dpt.value)
+            if abs(d_g.dot(axis)) < 0.999:        # 只扣同向的
+                continue
+            o_c = axis
+            try:
+                cf = _profile_face(cut, pv, c0, "切除棱柱")
+            except Exception:                     # noqa: BLE001
+                continue
+            op = BRepAlgoAPI_Cut(prism, _extrude(cf, d_g, c1 - c0, cut, "切除棱柱"))
+            if op.IsDone():
+                prism = op.Shape()
+        prisms.append(prism)
         notes.append(f"#{g.id} 避让")
     return prisms, notes
 
@@ -2020,10 +2048,23 @@ def _fillet_top_round(shape: Any, f: Feature, part: Part, r: float,
         cutter = op.Shape()
         fused += 1
     # 刀避让：抬升体自己轮廓内的材料不归基体顶边（见 `_mate_prisms` docstring）
+    # 已发生过的切除（本刀之前建的 pocket/hole）要从避让棱柱里扣掉。
+    prefix_cuts: list[int] = []
+    try:
+        order = library.build_order(part.features)
+        ids = [x.id for x in order]
+        pos = ids.index(f.id) if f.id in ids else len(ids)
+        prefix_cuts = [int(x.id) for x in order[:pos]
+                       if x.type.value in (FeatureType.POCKET.value,
+                                           FeatureType.HOLE.value)]
+    except Exception:                         # noqa: BLE001
+        prefix_cuts = []
     if down:
-        prisms, notes = _mate_prisms(f, part, base.id, org, axis, 0.0, t_z0)
+        prisms, notes = _mate_prisms(f, part, base.id, org, axis, 0.0, t_z0,
+                                     cut_ids=prefix_cuts)
     else:
-        prisms, notes = _mate_prisms(f, part, base.id, org, axis, t_z0, t_z0 + r)
+        prisms, notes = _mate_prisms(f, part, base.id, org, axis, t_z0, t_z0 + r,
+                                     cut_ids=prefix_cuts)
     for k, p in enumerate(prisms):
         op = BRepAlgoAPI_Cut(cutter, p)
         if not op.IsDone():
