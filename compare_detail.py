@@ -403,6 +403,28 @@ def main(argv: list[str] | None = None) -> int:
             for n, lo, hi in _clusters(pts)[:8]:
                 print(f"   {label} {n:4d} 点  bbox=({lo[0]},{lo[1]},{lo[2]})-({hi[0]},{hi[1]},{hi[2]})")
 
+    at = next((a for a in flags if a.startswith("--at=")), None)
+    if at:
+        # 逐点判内外：坐标按**重建系**给（基准点 = p − offset）
+        from OCC.Core.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCC.Core.TopAbs import TopAbs_IN
+        from OCC.Core.gp import gp_Pnt
+        gshape = _load(paths[0], fuse=fuse)
+        bshape = _load(paths[1], fuse=fuse)
+        cg = BRepClass3d_SolidClassifier(gshape)
+        cb = BRepClass3d_SolidClassifier(bshape)
+        print("\n逐点材料判定（重建系坐标；基准点按平移对齐）：")
+        for item in at.split("=", 1)[1].split(";"):
+            try:
+                x, y, z = (float(v) for v in item.split(","))
+            except ValueError:
+                continue
+            cg.Perform(gp_Pnt(x - offset[0], y - offset[1], z - offset[2]), 1e-6)
+            cb.Perform(gp_Pnt(x, y, z), 1e-6)
+            print(f"   ({x:g},{y:g},{z:g})  基准 "
+                  f"{'IN' if cg.State() == TopAbs_IN else 'OUT'}  "
+                  f"重建 {'IN' if cb.State() == TopAbs_IN else 'OUT'}")
+
     if "--planes" in flags:
         gp = _planes(paths[0], fuse=fuse)
         bp = _planes(paths[1], fuse=fuse)
