@@ -1468,9 +1468,10 @@ def test_features() -> None:
     # 树自 v0.6.22 阶段 7 起是"分解后"的形态：基体降到最低公共高度，
     # 分区（材料升 / 切除）各成一段 base/pocket —— 7 特征是分解前的账。
     _, conv_b, corr_b, rep_b = _recognized(_SEC_DWG)
-    check("bracket 剖面图纸识别出 12 个特征（基体降高 +4 分区 + 2 圆角 + "
-          "凸台端面圆角（r9）+ 月牙缺口/张缝/销孔；r9 拒发、剖面标题不建孤儿）",
-          len(rep_b.part.features) == 12,
+    check("bracket 剖面图纸识别出 14 个特征（基体降高 +4 分区 + 2 圆角 + "
+          "凸台端面圆角（r9）+ 凸台旁矩形台(rib)+顶缘圆角 + 月牙缺口/张缝/销孔；"
+          "r9 拒发、剖面标题不建孤儿）",
+          len(rep_b.part.features) == 14,
           str([(str(f.id), f.type.value) for f in rep_b.part.features]))
     er = [f for f in rep_b.part.features
           if f.type.value == "fillet" and f.params.get("mode") is not None

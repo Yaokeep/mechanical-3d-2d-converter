@@ -2271,6 +2271,17 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
         m = side_channels(d, corr, part, rep)
         if m:
             rep.notes.append(f"侧轴凸台：月牙缺口/张缝/销孔共 {m} 个特征进树")
+        # 凸台旁的矩形台（rib）+ 顶缘圆角（v0.6.82）：要在 side_axis_spans 把
+        # 侧轴凸台的 axial_at/height 改写之后才认得（改写前 t0=0 对不上角弧）。
+        from .ribs import boss_ribs
+        rib_last = None
+        for f in boss_ribs(d, corr, part, rep):
+            f.id = part.next_id()
+            if (f.type.value == FeatureType.FILLET and rib_last is not None
+                    and list(f.depends_on) == [-1]):
+                f.depends_on = [rib_last]
+            rib_last = f.id
+            part.add(f)
         # 侧凹槽族（YZYX 式）：甲板抬升 / 深腔 / 浅腔平台 / 唇外修剪 / 壁根圆角。
         # 依据 = 俯视「隐藏壁面 + 可见唇线 + 带内端面线」+ 剖面（法向 ∥ 凹槽长轴）
         # 的槽底/斜肩/甲板顶/平台/壁根圆角。读不齐只记账、不建（见该模块 docstring）。

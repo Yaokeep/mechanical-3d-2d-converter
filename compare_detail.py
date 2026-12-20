@@ -442,8 +442,10 @@ def main(argv: list[str] | None = None) -> int:
                 dx, dy = (offset[0], offset[1]) if do_match else (0.0, 0.0)
                 for label, vv in (("基准", gv), ("重建", bv)):
                     if vv:
-                        print(f"      {label} bbox=({vv[1] + dx:.1f},{vv[2] + dy:.1f})"
-                              f"-({vv[3] + dx:.1f},{vv[4] + dy:.1f})")
+                        add_x, add_y = (dx, dy) if label == "基准" else (0.0, 0.0)
+                        print(f"      {label} bbox=({vv[1] + add_x:.1f},"
+                              f"{vv[2] + add_y:.1f})-({vv[3] + add_x:.1f},"
+                              f"{vv[4] + add_y:.1f})")
 
     if "--all" in flags:
         for label, ds in (("基准", gd), ("重建", bd)):
