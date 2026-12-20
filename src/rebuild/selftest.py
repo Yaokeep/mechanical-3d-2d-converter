@@ -1480,6 +1480,18 @@ def test_features() -> None:
           len(er) == 1 and er[0].params["radius"].value == 3.0
           and er[0].params["wall_r"].value == 12.0,
           str([(f.id, f.params.get("mode").value) for f in er]))
+    # ---- v0.6.82/83: 凸台旁矩形台（rib）+ 顶/底缘圆角 + 底/盘内角圆角 ----
+    rib = [f for f in rep_b.part.features if f.type.method == "projection:boss_rib"]
+    check("rib：剖面图里有 1 个凸台旁矩形台（沿 z 拉伸 2R=24，依赖月牙缺口）",
+          len(rib) == 1 and rib[0].params["length"].value == 24.0
+          and len(rib[0].depends_on) == 1,
+          str([(f.id, f.depends_on) for f in rib]))
+    rib_modes = sorted(f.params["mode"].value for f in rep_b.part.features
+                       if f.type.value == "fillet" and "rib" in f.type.method
+                       and "mode" in f.params)
+    check("rib 三笔圆角：top_round / bottom_round / root(below)",
+          rib_modes == ["bottom_round", "root", "top_round"],
+          str(rib_modes))
     base = rep_b.part.features[0]
     check("基体降到 z[2,24]（高 22）——高度分解已生效（不再是沿 z 拉伸 44）",
           base.type.value == "base" and base.params["dir"].value == "z"
