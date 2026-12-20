@@ -1921,12 +1921,21 @@ def _mate_prisms(f: Feature, part: Part, base_id: FeatureId, org: Point3,
         c0 = (org - o_g).dot(d_g) + s * t_lo
         c1 = (org - o_g).dot(d_g) + s * t_hi
         t0, t1 = (c0, c1) if c0 <= c1 else (c1, c0)
-        # 只避让**材料真到得了刀所在高度**的伙伴（v0.6.84）：
-        # 之前把伙伴轮廓在刀的整个轴向区间上无条件重拉一遍，结果低处的伙伴
-        # （板/盘在刀下方）也把刀削掉 —— 台体顶缘的圆角沿 x_lo 一侧就是这么丢的。
-        # ⚠ v0.6.84 试过按高度求交后体积崩塌（191,882→49,686）：伙伴的「轮廓
-        # 棱柱」在平面内的覆盖就是"这里不归基体顶边"的判据，与高度无关；按高度
-        # 裁剪把判据拆了。回退，保留原行为。
+        # 只避让**顶面高过刀下界**的伙伴（v0.6.85）：
+        # 伙伴的轮廓棱柱是"这块平面不归基体顶边"的判据，但如果伙伴整个都在刀的
+        # 下方（顶面 < 刀下界），它根本挡不住那条棱 —— 比如 rib 的顶缘圆角
+        # （z 33..36）被站在下面的 #0 板（顶 24）挡住了，沿 x_lo 的那一段就白丢。
+        # 注意：v0.6.84 曾用"轴向区间求交"代替，抬升区（底=基体顶）被整片丢掉、
+        # 体积崩塌（191,882→49,686）。这里用的是"顶面高度"，不是区间求交。
+        gp = g.params or {}
+        if g.type.value == FeatureType.BASE.value:
+            e_top = float(_param(g, "length"))
+        else:
+            e_top = _axial_at(g) + float(_param(g, "height"))
+        t_top = (o_g - org).dot(axis) + s * e_top
+        if t_top < t_lo - 0.5:
+            notes.append(f"#{g.id} 顶面低于刀下界未避让")
+            continue
         t0 -= 1.0
         t1 += 1.0
         face = _profile_face(g, c.value, t0, "避让棱柱")
