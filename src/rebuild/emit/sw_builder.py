@@ -1428,6 +1428,10 @@ def _build_fillet(driver: Any, f: Feature, part: Part) -> str:
         return _fillet_top_round(driver, f, part, radius)
     if mode == "root":
         return _fillet_root(driver, f, radius)
+    if mode == "end_round":
+        raise SwBuildError(
+            f"特征 #{f.id}（fillet，end_round）SW 发射器尚未支持"
+            "（OCC 侧已支持：凸台端面圆角刀）")
     if mode is not None:
         raise SwBuildError(
             f"特征 #{f.id}（fillet）mode={mode!r} 未知（只有 None/top_round/root）")

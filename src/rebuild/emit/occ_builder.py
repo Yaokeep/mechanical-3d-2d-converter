@@ -2046,6 +2046,70 @@ def _fillet_root(shape: Any, f: Feature, r: float,
                  f"{t0:.2f}°..{t1:.2f}°）")
 
 
+def _end_round_tool(o: Point3, d: Vector3, u: Vector3, R: float, r: float,
+                    t_end: float, near: bool) -> Any:
+    """凸台端面圆角刀：绕轴回转的角隅区（端面 + 柱面 + 圆弧围成）。
+
+    ``near=True``：端面在 t_end、材料在 +t 侧（凸台起点端）；``near=False``：
+    材料在 −t 侧（凸台终点端）。刀只吃「端面角」那一圈材料。
+    """
+    s = 1.0 if near else -1.0
+
+    def P(dt: float, dr: float) -> Any:
+        return gp_Pnt(o.x + d.x * dt + u.x * dr,
+                      o.y + d.y * dt + u.y * dr,
+                      o.z + d.z * dt + u.z * dr)
+
+    Pt = P(t_end + s * r, R)              # 柱面切点
+    Pf = P(t_end, R - r)                  # 端面切点
+    Pc = P(t_end, R)                      # 端面尖角
+    Pmid = P(t_end + s * r * (1 - math.sqrt(0.5)), R - r + r * math.sqrt(0.5))
+    w = BRepBuilderAPI_MakeWire()
+    w.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(Pt, Pmid, Pf).Value()).Edge())
+    w.Add(BRepBuilderAPI_MakeEdge(Pf, Pc).Edge())
+    w.Add(BRepBuilderAPI_MakeEdge(Pc, Pt).Edge())
+    face = BRepBuilderAPI_MakeFace(w.Wire()).Face()
+    line = gp_Ax1(gp_Pnt(o.x, o.y, o.z), gp_Dir(d.x, d.y, d.z))
+    return BRepPrimAPI_MakeRevol(face, line, 2.0 * math.pi).Shape()
+
+
+def _fillet_end_round(shape: Any, f: Feature, part: Part, r: float,
+                      validate: bool) -> tuple[Any, str]:
+    """``mode="end_round"``：凸台端面的凸圆角（两端各一刀）。"""
+    if not f.depends_on:
+        raise OccBuildError(
+            f"特征 #{f.id}（fillet，end_round）没有 depends_on —— "
+            "端面圆角要挂在凸台上（取 axis/radius/height）")
+    try:
+        boss = part.by_id(f.depends_on[0])
+    except KeyError as e:
+        raise OccBuildError(
+            f"特征 #{f.id}（fillet，end_round）的 depends_on="
+            f"{f.depends_on[0]} 不在特征树里") from e
+    rc = boss.params.get("radius")
+    hc = boss.params.get("height")
+    if rc is None or hc is None:
+        raise OccBuildError(
+            f"特征 #{f.id}（fillet，end_round）的凸台 #{boss.id} 没有 "
+            "radius/height —— 该模式只支持圆柱凸台")
+    R = float(rc.value)
+    if R <= r:
+        raise OccBuildError(
+            f"特征 #{f.id}（fillet，end_round）圆角 R{r:g} 不小于凸台半径 {R:g}")
+    o, d = _axis_of(boss)
+    t0 = _axial_at(boss)
+    t1 = t0 + float(hc.value)
+    u = _perp(d)
+    tools = [_end_round_tool(o, d, u, R, r, t0, near=True),
+             _end_round_tool(o, d, u, R, r, t1, near=False)]
+    cutter = tools[0]
+    op = BRepAlgoAPI_Fuse(cutter, tools[1])
+    if op.IsDone():
+        cutter = op.Shape()
+    out = _cut(shape, cutter, f, validate)
+    return out, f"fillet R{r:g} 凸台端面（r{R:g}，两端）"
+
+
 def _build_fillet(shape: Any, f: Feature, part: Part,
                   validate: bool) -> tuple[Any, str]:
     """FILLET 三条腿：棱上点选棱（默认）/ 顶边凸圆角 / 根部凹圆角。
@@ -2063,9 +2127,11 @@ def _build_fillet(shape: Any, f: Feature, part: Part,
         return _fillet_top_round(shape, f, part, r, validate)
     if mode == "root":
         return _fillet_root(shape, f, r, validate)
+    if mode == "end_round":
+        return _fillet_end_round(shape, f, part, r, validate)
     if mode is not None:
         raise OccBuildError(
-            f"特征 #{f.id}（fillet）mode={mode!r} 未知（只有 None/top_round/root）")
+            f"特征 #{f.id}（fillet）mode={mode!r} 未知（只有 None/top_round/root/end_round）")
     edges = select_edges(shape, f)
     mk = BRepFilletAPI_MakeFillet(shape)
     for e in edges:

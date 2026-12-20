@@ -70,10 +70,11 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..evidence.model import Role
 from ..model.claim import Claim, Tier
 from ..model.feature_tree import Feature, FeatureType
 from ..model.geom import Point3
-from ..model.geom2d import Profile2
+from ..model.geom2d import Arc2, Profile2
 from ..model.ids import FeatureId
 from .height_zones import PP_CLUSTER, Seg, _pp_groups, frame_lines
 from .library import axis_from_point, ir_point, mk_claim, profile_plane
@@ -85,7 +86,7 @@ if TYPE_CHECKING:
     from .height_zones import HeightPlan, Zone
     from .recognizer import RecognizeReport
 
-__all__ = ["raise_root_fillets", "top_roundovers"]
+__all__ = ["boss_end_rounds", "raise_root_fillets", "top_roundovers"]
 
 #: 门 A：相邻直段方向差 ≤ 它 ⇒ 同一条 run（度）。bracket 外长边是三段浅折线
 #: （整段方向变化 ≈ 2.3°），15 并得起来、又能把 90° 转角断开。
@@ -494,3 +495,98 @@ def _root_for_zone(fr: "ViewFrame", z: "Zone", runs: list[_LevelRun], r: float,
                 evidence=list(ev),
             )
     return None
+
+
+# ---------------------------------------------------------------------------
+# 凸台端面的凸圆角（垂直于轴的视图里与轴同心的 R−r 弧）
+# ---------------------------------------------------------------------------
+
+#: 弧心到轴中心的容差（mm）
+END_CENTER_TOL = 0.8
+#: 同半径弧的总角跨度（度）——整圆（同心孔/凸台）不算圆角
+END_SPAN_MIN, END_SPAN_MAX = 90.0, 300.0
+
+
+def boss_end_rounds(d: "Drawing", corr: "CorrespondenceResult",
+                    rep: "RecognizeReport") -> list[Feature]:
+    """凸台端面的凸圆角。
+
+    例（bracket 基准）：水平凸台 r12 沿 y（x=193.3、z=24、y 141.05..161.05），
+    立视图 V1(x,z) 里 4 段 r9 弧（合计 −90°..90°）= 基准的 2 个 R9 r3 环面
+    （两端各一个端面圆角）。
+
+    判据：
+      - 弧心换模型坐标后落在轴中心 ±END_CENTER_TOL；
+      - r = R − a ∈ [TOP_R_MIN, min(TOP_R_MAX, R/2)]；
+      - 同半径弧总角跨度 ∈ [END_SPAN_MIN, END_SPAN_MAX]（整圆 = 同心孔，不建）。
+
+    两端都建：侧向投影分不出单端/双端（两端重合），凸台端面对称是常态。
+    """
+    out: list[Feature] = []
+    axis_vecs = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+    for f in rep.part.features:
+        if f.type.value != FeatureType.BOSS.value or f.axis is None:
+            continue
+        ax = f.axis.value
+        o, dv = ax.origin, ax.direction
+        dir_name = next((n for n, v in axis_vecs.items()
+                         if abs(dv.x * v[0] + dv.y * v[1] + dv.z * v[2]) > 0.999),
+                        None)
+        if dir_name is None:
+            continue
+        r_claim = f.params.get("radius")
+        if r_claim is None:
+            continue
+        R = float(r_claim.value)
+        others = set(axis_vecs) - {dir_name}
+        fr = next((fr for fr in corr.frames.values()
+                   if {fr.u_axis, fr.v_axis} == others), None)
+        if fr is None:
+            continue
+        view = next((v for v in d.views if v.id == fr.view_id), None)
+        if view is None:
+            continue
+        cu = {"x": o.x, "y": o.y, "z": o.z}[fr.u_axis]
+        cv = {"x": o.x, "y": o.y, "z": o.z}[fr.v_axis]
+        groups: dict[float, list[tuple[float, str]]] = {}
+        for h in view.evidence:
+            e = d.by_handle(h)
+            if e is None or not isinstance(e.geom, Arc2):
+                continue
+            if e.role.value != Role.VISIBLE:
+                continue
+            g = e.geom
+            mu = fr.u_to_model(g.center.x)
+            mv = fr.v_to_model(g.center.y)
+            if abs(mu - cu) > END_CENTER_TOL or abs(mv - cv) > END_CENTER_TOL:
+                continue
+            r = R - g.radius
+            if not (TOP_R_MIN < r < min(TOP_R_MAX, R / 2.0)):
+                continue
+            groups.setdefault(round(r, 3), []).append(
+                (abs(g.end_angle - g.start_angle), str(h)))
+        for r, items in groups.items():
+            total = math.degrees(sum(sp for sp, _ in items))
+            if not (END_SPAN_MIN <= total <= END_SPAN_MAX):
+                continue
+            ev = tuple(dict.fromkeys([h for _, h in items][:6]
+                                     + list(f.evidence[:1])))
+            out.append(Feature(
+                id=FeatureId(-1),
+                type=Claim(FeatureType.FILLET, "projection:boss_end_round",
+                           Tier.PROJECTION, ev),
+                params={
+                    "radius": mk_claim(r, "projection:boss_end_round",
+                                       Tier.PROJECTION, ev),
+                    "mode": mk_claim("end_round", "projection:boss_end_round",
+                                     Tier.PROJECTION, ev),
+                    "wall_r": mk_claim(R, "projection:boss_end_round",
+                                       Tier.PROJECTION, ev),
+                    "ends": mk_claim("both", "projection:boss_end_round",
+                                     Tier.PROJECTION, ev),
+                },
+                depends_on=[f.id],
+                source_view=fr.view_id,
+                evidence=list(ev),
+            ))
+    return out

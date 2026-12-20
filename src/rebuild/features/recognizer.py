@@ -2227,6 +2227,12 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
                                draws_hidden=draws_hidden, bindings=binds,
                                mats=mats):
         part.add(f)
+    # 凸台端面的凸圆角（v0.6.62）：要在 cylinder_features 建出 BOSS 之后才挂得上
+    # （bracket 的 R9 环面 = 水平凸台 r12 两端的 R3 端面圆角）。
+    from .roundovers import boss_end_rounds
+    for f in boss_end_rounds(d, corr, rep):
+        f.id = part.next_id()
+        part.add(f)
     # 剖面材料通道：只有**剖切面穿过内部**才看得见的孔，在任何正交视图里都
     # 不成圆 —— `cylinder_features` 的入口是圆柱提示，一条也读不到（实测
     # 20180425 气缸前盖的中心阶梯孔/Ø7 横孔）。剖面图的地面真值在 HATCH：
