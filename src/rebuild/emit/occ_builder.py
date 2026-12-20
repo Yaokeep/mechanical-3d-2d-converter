@@ -1930,12 +1930,17 @@ def _mate_prisms(f: Feature, part: Part, base_id: FeatureId, org: Point3,
         # 体积崩塌（191,882→49,686）。这里用的是"顶面高度"，不是区间求交。
         gp = g.params or {}
         if g.type.value == FeatureType.BASE.value:
-            e_top = float(_param(g, "length"))
+            e_bot, e_top = 0.0, float(_param(g, "length"))
         else:
-            e_top = _axial_at(g) + float(_param(g, "height"))
+            e_bot = _axial_at(g)
+            e_top = e_bot + float(_param(g, "height"))
         t_top = (o_g - org).dot(axis) + s * e_top
+        t_bot = (o_g - org).dot(axis) + s * e_bot
         if t_top < t_lo - 0.5:
             notes.append(f"#{g.id} 顶面低于刀下界未避让")
+            continue
+        if t_bot > t_hi + 0.5:
+            notes.append(f"#{g.id} 底面高于刀上界未避让")
             continue
         t0 -= 1.0
         t1 += 1.0
