@@ -127,6 +127,29 @@ HLR 出图不带）——属于出图侧缺失/信息论边界，不是重建读
 另一份图才可能给出。记在此处以免再当"识别 bug"追。若以后拿到带沉锥的图纸，
 再给 HOLE 加「口部沉锥」参数（depth_sink / radius_mouth / angle），用 MakeCone 切。
 
+## 6. 倒角识别（v0.6.63）
+
+**新增** `features/chamfers.py::top_edge_chamfers`：基体顶边的 45° 倒角。
+
+判据（严格，宁可漏）：立视图里一条**可见** 45°±1.5° 斜线，两端 Δu=Δz=c、
+c∈[0.5,10]mm（<0.5 是弧离散的伪斜线）；高端点 z≈base_top；低端点落在轮廓
+直边（等水平坐标的线段）上；**两种立视图取向都认**（高度在 v 或 u，如
+block_3view 的 V2 是 (y,z)、拉伸方向 y 落在 u 上）。生成
+`CHAMFER(distance=c, angle_deg=45, edges=[顶边中点])`，`depends_on=[base]`。
+发射器 `_build_chamfer` 原本就支持 45° 等距倒角。
+
+**验证**：现有 9 个验收靶子**都没有** 45° 倒角斜线（scan 过 block_3view /
+plate_100x60 / flange_d80 / l_bracket / 法兰练习 / bracket：0 条；bracket 的
+50 条短斜线全是弧离散，c<0.5 被 c 门挡掉）——所以验收表特征数不变、无误报。
+正例用合成图验证：给 `block_3view.dxf` 的 V2 加一条 (144,0)-(145,1) 的 45° 线
+（模型 y=109..110、z=0..1，c=1mm）→ 识别出 `chamfer distance=1, angle=45`，
+OCC 发射体积 167,196.17 → **167,146.17（正好 −50 mm³ = 0.5×1×1×100）**，
+无发射错误。合成图只在本地用过，未入库。
+
+注：SW 发射器对 CHAMFER 走 `_select_edges` + 原生倒角（与 OCC 同一 `edges`
+契约）；本合成用例只跑了 OCC 表。弧边倒角、非 45° 倒角（`angle_deg≠45` 发射器
+明确拒绝）仍不做。
+
 每步的验收口径：`python verify_all.py`（selftest + 验收表 + 简单回归）全绿，
 再用 `compare_detail.py` 对基准 STEP 看「基准独有」计数是否下降。
 

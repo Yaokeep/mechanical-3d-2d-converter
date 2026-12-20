@@ -2186,11 +2186,15 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     # 非主基体不带 HeightPlan：它的带 = 自己的 placement 起点..顶面，
     # 而 plan.t_lo 是主基体的底。
     roundover_feats: list[Feature] = []
+    from .chamfers import top_edge_chamfers
     for b in part.features:
         if b.type.value != FeatureType.BASE.value:
             continue
-        roundover_feats += top_roundovers(
-            d, corr, b, rep.zones if b is base else None, rep)
+        got = top_roundovers(d, corr, b, rep.zones if b is base else None, rep)
+        roundover_feats += got
+        if not got:
+            # 顶边已经被圆角占用的基体不再找倒角（同一条棱只能倒一次）
+            roundover_feats += top_edge_chamfers(d, corr, b, rep)
     roundover_feats += raise_root_fillets(d, corr, base, rep.zones, rep)
     for f in roundover_feats:
         f.id = FeatureId(next_id)
