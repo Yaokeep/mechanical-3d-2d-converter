@@ -228,6 +228,15 @@ def _prof_points(prof: Profile2, lo: float, hi: float, org_a: float, org_b: floa
     return out
 
 
+def _arc_u_span(seg, org_a: float, n: int = 16) -> tuple[float, float]:
+    """轮廓弧段在 u（b1 轴）上的投影跨度（模型坐标）。"""
+    cx, r = seg.center.x, seg.radius
+    span = ((seg.ea - seg.sa) % (2 * math.pi)) if seg.ccw else \
+           -((seg.sa - seg.ea) % (2 * math.pi))
+    xs = [cx + r * math.cos(seg.sa + span * k / n) for k in range(n + 1)]
+    return org_a + min(xs), org_a + max(xs)
+
+
 def _line_runs(prof: Profile2, org_a: float, org_b: float) -> list[_Run]:
     """门 A：连续直段（方向差 ≤ ``MERGE_ANG_DEG``）并成 run，换到模型坐标。"""
     segs = list(prof.segments)
@@ -313,6 +322,8 @@ def top_roundovers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
     r = base_top - t_r
     if not (TOP_R_MIN < r < TOP_R_MAX):
         return []
+    if r >= float(base.params["length"].value):
+        return []                      # 半径超过基体高度：不可能是顶边圆角
     drawn = [(x.lo, x.hi) for x in runs]
     handles = tuple(h for x in runs for h in x.handles)
 
@@ -343,6 +354,18 @@ def top_roundovers(d: "Drawing", corr: "CorrespondenceResult", base: Feature,
         if bad or not tested:
             continue
         hit.extend(run_.segs)
+    # ---- 弧段：门 B（run 方向 ∥ ±b1）对弧不成立，改判 ----
+    #   B'：凸弧（自转方向与轮廓环一致 ⇒ 材料在弧内侧）；凹弧留给根部模式/不建；
+    #   C'：弧的 u 投影跨度被该层图纸 run 覆盖（弧最外点投影就是那条切线）。
+    # 发射器 `_top_round_tool` 对弧段走 MakeRevol，已支持。
+    for i, s in enumerate(prof.segments):
+        if s.kind != "arc" or s.ccw != ccw:
+            continue
+        u_lo, u_hi = _arc_u_span(s, org_a)
+        if not any(lo - COVER_TOL <= u_lo and u_hi <= hi + COVER_TOL
+                   for lo, hi in drawn):
+            continue
+        hit.append(i)
     hit = sorted(set(hit))
     if not hit:
         rep.notes.append(

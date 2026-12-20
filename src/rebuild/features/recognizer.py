@@ -2180,8 +2180,19 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     # 「z = 顶−R」与「z = 顶+R」两条切线层线。分解不做时 base_top = 全高，
     # 半径门（TOP_R/ROOT_R 范围）自然把不成立的层线挡掉。
     from .roundovers import raise_root_fillets, top_roundovers
-    for f in (top_roundovers(d, corr, base, rep.zones, rep)
-              + raise_root_fillets(d, corr, base, rep.zones, rep)):
+    # v0.6.57: 高度分解后，抬升区/凸台各自是一个 BASE 特征（如 bracket 的
+    # base #1 = 8 段 r25.5 圆盘、base #2 = r20 长圆）。顶边圆角此前只对主基体
+    # 做 —— 抬升区顶缘的凸圆角永远读不到（基准的 R22.5 环面就是这么丢的）。
+    # 非主基体不带 HeightPlan：它的带 = 自己的 placement 起点..顶面，
+    # 而 plan.t_lo 是主基体的底。
+    roundover_feats: list[Feature] = []
+    for b in part.features:
+        if b.type.value != FeatureType.BASE.value:
+            continue
+        roundover_feats += top_roundovers(
+            d, corr, b, rep.zones if b is base else None, rep)
+    roundover_feats += raise_root_fillets(d, corr, base, rep.zones, rep)
+    for f in roundover_feats:
         f.id = FeatureId(next_id)
         part.add(f)
         next_id += 1
