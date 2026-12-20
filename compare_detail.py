@@ -21,10 +21,15 @@ Cylinder 52 / **Torus 1** / Sphere 0）—— 体积只差 0.005%、bbox 逐轴�
 
 ## 用法
 
-    $PY compare_detail.py <基准.step> <重建.step> [--all] [--json]
+    $PY compare_detail.py <基准.step> <重建.step> [--all] [--json] [--no-fuse]
 
 退出码恒为 0（诊断仪，不判红绿）。`--all` 会把每个 Torus/Sphere/Cone 面
 的半径、中心、面积都打出来，便于和图纸上的标注对照。
+
+⚠️ 多实体基准**默认先逐实体 Fuse**（与 compare_models 同口径）：bracket 基准
+是 3 个相互重叠的 solid，不融合时那 2 个 R22.5 环面其实是两个 solid 的内部
+接缝，融合后消失 —— 不融合就会把它们当"缺失的圆角"去追（2026-12-20 实测）。
+`--no-fuse` 只用于看原始分体的面构成。
 """
 from __future__ import annotations
 
@@ -65,13 +70,37 @@ def _type_names() -> dict:
     }
 
 
-def _load(path: str):
+def _load(path: str, fuse: bool = True):
+    from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
     from OCC.Core.STEPControl import STEPControl_Reader
+    from OCC.Core.TopAbs import TopAbs_SOLID
+    from OCC.Core.TopExp import TopExp_Explorer
+    from OCC.Core.TopoDS import topods
     r = STEPControl_Reader()
     if r.ReadFile(path) != 1:
         raise SystemExit(f"[FAIL] STEP 读不回：{path}")
     r.TransferRoots()
-    return r.OneShape()
+    shape = r.OneShape()
+    if not fuse:
+        return shape
+    # 多实体基准必须逐实体 Fuse 再量：bracket 基准是 3 个相互重叠的 solid，
+    # 不融合时 R22.5 环面其实是两个 solid 的内部接缝（融合后消失），
+    # 把它当"缺失的圆角"去追是假目标（2026-12-20 实测）。
+    solids = []
+    exp = TopExp_Explorer(shape, TopAbs_SOLID)
+    while exp.More():
+        solids.append(topods.Solid(exp.Current()))
+        exp.Next()
+    if len(solids) < 2:
+        return shape
+    fused = solids[0]
+    for s in solids[1:]:
+        op = BRepAlgoAPI_Fuse(fused, s)
+        op.Build()
+        if not op.IsDone():
+            raise SystemExit(f"[FAIL] 基准多实体 Fuse 失败：{path}")
+        fused = op.Shape()
+    return fused
 
 
 def _area(face) -> float:
@@ -82,7 +111,7 @@ def _area(face) -> float:
     return p.Mass()
 
 
-def faces(path: str) -> tuple[Counter, list[dict]]:
+def faces(path: str, fuse: bool = True) -> tuple[Counter, list[dict]]:
     """返回 (面类型计数, 圆角/倒角面明细)。"""
     from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
     from OCC.Core.GeomAbs import GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus
@@ -90,7 +119,7 @@ def faces(path: str) -> tuple[Counter, list[dict]]:
     from OCC.Core.TopExp import TopExp_Explorer
 
     names = _type_names()
-    shape = _load(path)
+    shape = _load(path, fuse=fuse)
     hist: Counter = Counter()
     details: list[dict] = []
     exp = TopExp_Explorer(shape, TopAbs_FACE)
@@ -151,8 +180,9 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__)
         return 1
     _ensure_occ()
-    gh, gd = faces(paths[0])
-    bh, bd = faces(paths[1])
+    fuse = "--no-fuse" not in flags
+    gh, gd = faces(paths[0], fuse=fuse)
+    bh, bd = faces(paths[1], fuse=fuse)
     if "--json" in flags:
         print(json.dumps({"gold": {"hist": dict(gh), "details": gd},
                           "rebuilt": {"hist": dict(bh), "details": bd},
