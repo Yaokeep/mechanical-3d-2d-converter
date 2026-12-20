@@ -282,6 +282,61 @@ def _fmt_face(d: dict) -> str:
     return f"{d['type']} {_sig(d)} @ {d.get('center')}"
 
 
+def _classify_grid(gold, built, offset, grid: float):
+    """体素采样对比材料：在基准系里撒点，分别用两个实体的分类器判内外。
+
+    不走布尔（bracket 这对实体 `BRepAlgoAPI_Common/Cut` 在这套模型上
+    静默返回空/整件）—— 逐点分类更慢但可靠。返回 (基准有/重建无, 重建有/基准无)。
+    """
+    from OCC.Core.BRepBndLib import brepbndlib
+    from OCC.Core.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCC.Core.Bnd import Bnd_Box
+    from OCC.Core.TopAbs import TopAbs_IN
+    from OCC.Core.gp import gp_Pnt
+    bb = Bnd_Box()
+    brepbndlib.Add(gold, bb)
+    x1, y1, z1, x2, y2, z2 = bb.Get()
+    cg = BRepClass3d_SolidClassifier(gold)
+    cb = BRepClass3d_SolidClassifier(built)
+    gold_only: list[tuple[float, float, float]] = []
+    built_only: list[tuple[float, float, float]] = []
+    x = x1 + grid / 2.0
+    while x < x2:
+        y = y1 + grid / 2.0
+        while y < y2:
+            z = z1 + grid / 2.0
+            while z < z2:
+                cg.Perform(gp_Pnt(x, y, z), 1e-6)
+                gin = cg.State() == TopAbs_IN
+                cb.Perform(gp_Pnt(x + offset[0], y + offset[1], z + offset[2]), 1e-6)
+                bin_ = cb.State() == TopAbs_IN
+                if gin and not bin_:
+                    gold_only.append((x, y, z))
+                elif bin_ and not gin:
+                    built_only.append((x, y, z))
+                z += grid
+            y += grid
+        x += grid
+    return gold_only, built_only
+
+
+def _clusters(points, cell: float = 12.0):
+    """把差异点按 cell 大小的格子聚类，返回 [(点数, bbox)] 降序。"""
+    groups: dict[tuple[int, int, int], list[tuple[float, float, float]]] = {}
+    for p in points:
+        key = (int(p[0] // cell), int(p[1] // cell), int(p[2] // cell))
+        groups.setdefault(key, []).append(p)
+    out = []
+    for ps in groups.values():
+        xs = [p[0] for p in ps]
+        ys = [p[1] for p in ps]
+        zs = [p[2] for p in ps]
+        out.append((len(ps), (round(min(xs), 1), round(min(ys), 1), round(min(zs), 1)),
+                    (round(max(xs), 1), round(max(ys), 1), round(max(zs), 1))))
+    out.sort(key=lambda t: -t[0])
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     flags = {a for a in args if a.startswith("--")}
@@ -291,6 +346,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     _ensure_occ()
     fuse = "--no-fuse" not in flags
+    grid = 4.0
+    for a in flags:
+        if a.startswith("--grid="):
+            grid = float(a.split("=", 1)[1])
     gh, gd = faces(paths[0], fuse=fuse)
     bh, bd = faces(paths[1], fuse=fuse)
     do_match = "--no-pos" not in flags
@@ -333,6 +392,16 @@ def main(argv: list[str] | None = None) -> int:
             print("   基准未匹配:", _fmt_face(d))
         for d in b_un:
             print("   重建多余  :", _fmt_face(d))
+
+    if "--diff" in flags:
+        gshape = _load(paths[0], fuse=fuse)
+        bshape = _load(paths[1], fuse=fuse)
+        g_only, b_only = _classify_grid(gshape, bshape, offset, grid)
+        print(f"\n材料差异采样（步距 {grid:g}mm，基准系）：基准有/重建无 {len(g_only)} 点；"
+              f"重建有/基准无 {len(b_only)} 点")
+        for label, pts in (("基准独有", g_only), ("重建独有", b_only)):
+            for n, lo, hi in _clusters(pts)[:8]:
+                print(f"   {label} {n:4d} 点  bbox=({lo[0]},{lo[1]},{lo[2]})-({hi[0]},{hi[1]},{hi[2]})")
 
     if "--planes" in flags:
         gp = _planes(paths[0], fuse=fuse)
