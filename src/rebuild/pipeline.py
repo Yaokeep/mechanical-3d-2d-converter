@@ -57,6 +57,8 @@ class RebuildResult:
     #: 过程话（不含错误）；错误单独放 errors，**不**混进 notes
     notes: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: 解释覆盖率（下界）：{"contours": n, "referenced": m, "ratio": r, "by_role": {...}}
+    explain: dict | None = None
 
     @property
     def part(self):
@@ -146,6 +148,7 @@ class RebuildResult:
             if self.emitted_extents else None,
             "notes": list(self.notes),
             "errors": list(self.errors),
+            "explain": self.explain,
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -375,6 +378,10 @@ def rebuild(path: str | Path, *, step: Path | None = None,
     if part is not None and part.features:
         from .verify.coverage import explain_coverage
         ec = explain_coverage(d, part)
+        res.explain = {"contours": ec.n_contours,
+                       "referenced": ec.n_referenced,
+                       "ratio": round(ec.ratio, 4),
+                       "by_role": dict(ec.by_role)}
         res.notes.append(
             f"解释覆盖率：{ec.summary()} —— 只数特征直接引用的图元，"
             "数字低不代表丢了这么多，用它做同批图纸的纵向对比")
