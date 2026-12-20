@@ -135,6 +135,154 @@ def explain_coverage(d: Drawing, part) -> ExplainCoverage:
     return cov
 
 
+def _view_levels(d, corr, dir_name: str) -> dict[float, float]:
+    """立面视图里**可见水平层线**的累计长度：``z -> 长度``（模型坐标）。"""
+    from ..model.geom2d import Line2
+    out: dict[float, float] = {}
+    for fr in corr.frames.values():
+        if fr.v_axis == dir_name:
+            view = next((v for v in d.views if v.id == fr.view_id), None)
+            if view is None:
+                continue
+            for h in view.evidence:
+                e = d.by_handle(h)
+                if e is None or not isinstance(e.geom, Line2):
+                    continue
+                role = getattr(e.role, "value", None)
+                role = getattr(role, "value", role)
+                if str(role) != "visible":
+                    continue
+                g = e.geom
+                z1, z2 = fr.v_to_model(g.start.y), fr.v_to_model(g.end.y)
+                if abs(z1 - z2) > 1e-6:
+                    continue                      # 不是水平线
+                ln = abs(fr.u_to_model(g.end.x) - fr.u_to_model(g.start.x))
+                key = round((z1 + z2) / 2.0, 1)
+                out[key] = out.get(key, 0.0) + ln
+        elif fr.u_axis == dir_name:
+            view = next((v for v in d.views if v.id == fr.view_id), None)
+            if view is None:
+                continue
+            for h in view.evidence:
+                e = d.by_handle(h)
+                if e is None or not isinstance(e.geom, Line2):
+                    continue
+                role = getattr(e.role, "value", None)
+                role = getattr(role, "value", role)
+                if str(role) != "visible":
+                    continue
+                g = e.geom
+                z1, z2 = fr.u_to_model(g.start.x), fr.u_to_model(g.end.x)
+                if abs(z1 - z2) > 1e-6:
+                    continue
+                ln = abs(fr.v_to_model(g.end.y) - fr.v_to_model(g.start.y))
+                key = round((z1 + z2) / 2.0, 1)
+                out[key] = out.get(key, 0.0) + ln
+    return out
+
+
+def _feature_levels(part, dir_name: str) -> set[float]:
+    """特征树能解释的轴向坐标集合（基体/孔/凸台/腔的端点 + 圆角端点）。"""
+    from ..model.geom import Vector3
+    axes = {"x": Vector3(1, 0, 0), "y": Vector3(0, 1, 0), "z": Vector3(0, 0, 1)}
+    axis = axes.get(dir_name)
+    if axis is None:
+        return set()
+    out: set[float] = set()
+
+    def add(z: float) -> None:
+        out.add(round(float(z), 2))
+
+    def span(f) -> tuple[float, float] | None:
+        p = f.params or {}
+        a = p.get("axial_at")
+        if a is None:
+            return None
+        t0 = float(a.value)
+        for k in ("depth", "height", "length"):
+            if k in p:
+                return t0, t0 + float(p[k].value)
+        return None
+
+    def base_top(f) -> float | None:
+        p = f.params or {}
+        if f.placement is None or "length" not in p:
+            return None
+        return f.placement.value.as_vector.dot(axis) + float(p["length"].value)
+
+    for f in part.features:
+        p = f.params or {}
+        t = f.type.value
+        if t == "base":
+            if p.get("dir") is not None and p["dir"].value == dir_name \
+                    and f.placement is not None:
+                z0 = f.placement.value.as_vector.dot(axis)
+                add(z0)
+                add(z0 + float(p["length"].value))
+        elif t in ("pocket", "hole", "boss"):
+            ax = f.axis.value if (f.axis is not None and f.axis.value is not None) else None
+            if t == "pocket" or ax is None or abs(ax.direction.dot(axis)) > 0.999:
+                r = span(f)
+                if r is not None:
+                    add(r[0])
+                    add(r[1])
+        elif t == "fillet":
+            r = float(p["radius"].value) if "radius" in p else 0.0
+            mode = p.get("mode")
+            mv = mode.value if mode is not None else None
+            if mv == "end_round" or r <= 0 or not f.depends_on:
+                continue
+            dep = part.by_id(f.depends_on[0]) if hasattr(part, "by_id") else None
+            if dep is None or dep.type.value != "base":
+                continue
+            top = base_top(dep)
+            if top is None:
+                continue
+            if mv == "top_round":
+                add(top)
+                add(top - r)
+            elif mv == "root":
+                add(top)
+                add(top + r)
+        elif t == "chamfer":
+            if not f.depends_on or "distance" not in p:
+                continue
+            dep = part.by_id(f.depends_on[0]) if hasattr(part, "by_id") else None
+            if dep is None or dep.type.value != "base":
+                continue
+            top = base_top(dep)
+            if top is None:
+                continue
+            c = float(p["distance"].value)
+            add(top)
+            add(top - c)
+    return out
+
+
+def unexplained_levels(d, corr, part, dir_name: str, *,
+                       min_len: float = 1.0,
+                       tol: float = 0.3) -> list[tuple[float, float]]:
+    """可见水平层线里**特征树解释不了**的那些（按 z 排序，返回 (z, 累计长度)）。
+
+    层线 = 立面视图里的水平实线。它们通常是某个顶面/台阶的边：特征树里若有
+    对应的基体/腔/孔端点或圆角端点（±tol），就算被解释；对不上的层线是
+    「图纸画了、模型没建」的直接证据（bracket 的 z=12/36 台面就是这样露出来的）。
+    """
+    levels = _view_levels(d, corr, dir_name)
+    if any(f.type.value == "revolve" for f in part.features):
+        # 回转体的母线自带所有层线；这个通道只面向"拉伸体 + 抬升区"的零件
+        return []
+    explained = _feature_levels(part, dir_name)
+    out: list[tuple[float, float]] = []
+    for z, ln in sorted(levels.items()):
+        if ln < min_len:
+            continue
+        if any(abs(z - e) <= tol for e in explained):
+            continue
+        out.append((z, round(ln, 1)))
+    return out
+
+
 def coverage_report(c: Coverage) -> str:
     """人读的覆盖率报告。"""
     out = [

@@ -376,7 +376,7 @@ def rebuild(path: str | Path, *, step: Path | None = None,
                 "图纸写了未注圆角/倒角，但特征树里没有任何 FILLET/CHAMFER 特征 —— "
                 "边角按尖角建（识别侧只有顶边圆角与根部圆角两种模式，倒角尚未识别）")
     if part is not None and part.features:
-        from .verify.coverage import explain_coverage
+        from .verify.coverage import explain_coverage, unexplained_levels
         ec = explain_coverage(d, part)
         res.explain = {"contours": ec.n_contours,
                        "referenced": ec.n_referenced,
@@ -385,6 +385,16 @@ def rebuild(path: str | Path, *, step: Path | None = None,
         res.notes.append(
             f"解释覆盖率：{ec.summary()} —— 只数特征直接引用的图元，"
             "数字低不代表丢了这么多，用它做同批图纸的纵向对比")
+        # 可见水平层线里特征树解释不了的：图纸画了、模型没建的台面/台阶（v0.6.77）
+        base0 = next((f for f in part.features
+                      if f.type.value == FeatureType.BASE), None)
+        if base0 is not None and "dir" in base0.params:
+            lv = unexplained_levels(d, corr, part, base0.params["dir"].value)
+            if lv:
+                res.notes.append(
+                    "可见水平层线里特征树解释不了的："
+                    + "、".join(f"z={z:g}({ln:g}mm)" for z, ln in lv[:10])
+                    + " —— 图纸画了、模型没建（未识别的台面/台阶）")
     blk = res.blocking()
     if blk and not force:
         kinds = "、".join(sorted({q.kind.value for q in blk}))
