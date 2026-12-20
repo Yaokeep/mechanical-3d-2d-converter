@@ -372,6 +372,12 @@ def rebuild(path: str | Path, *, step: Path | None = None,
             res.notes.append(
                 "图纸写了未注圆角/倒角，但特征树里没有任何 FILLET/CHAMFER 特征 —— "
                 "边角按尖角建（识别侧只有顶边圆角与根部圆角两种模式，倒角尚未识别）")
+    if part is not None and part.features:
+        from .verify.coverage import explain_coverage
+        ec = explain_coverage(d, part)
+        res.notes.append(
+            f"解释覆盖率：{ec.summary()} —— 只数特征直接引用的图元，"
+            "数字低不代表丢了这么多，用它做同批图纸的纵向对比")
     blk = res.blocking()
     if blk and not force:
         kinds = "、".join(sorted({q.kind.value for q in blk}))

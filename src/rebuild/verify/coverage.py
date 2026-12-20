@@ -87,6 +87,54 @@ def coverage(d: Drawing) -> Coverage:
     return c
 
 
+@dataclass
+class ExplainCoverage:
+    """轮廓图元被特征引用（evidence）的比例 —— 解释覆盖率的下界。
+
+    只数「特征 evidence 或参数 Claim 直接引用的 handle」；一个特征通常只引
+    几个**决定性**图元（圆、层线、剖面标题），所以这个比例天然偏低，**不是**
+    "丢了这么多"。它的用途是纵向对比：同一批图纸上这个数掉下去，说明新加的
+    识别把图元消费掉却没有落到特征上（或引用被删）—— 是回归信号。
+    """
+
+    n_contours: int = 0
+    n_referenced: int = 0
+    by_role: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def ratio(self) -> float:
+        return (self.n_referenced / self.n_contours) if self.n_contours else 1.0
+
+    def summary(self) -> str:
+        return (f"轮廓图元被特征引用 {self.n_referenced}/{self.n_contours}"
+                f"（{self.ratio * 100:.1f}%，下界）")
+
+
+def explain_coverage(d: Drawing, part) -> ExplainCoverage:
+    """算解释覆盖率的下界（见 ExplainCoverage docstring）。"""
+    refs: set[str] = set()
+    for f in part.features:
+        for h in (f.evidence or ()):
+            refs.add(str(h))
+        for c in (f.params or {}).values():
+            for h in (getattr(c, "evidence", None) or ()):
+                refs.add(str(h))
+    contours = []
+    for e in d.evidence:
+        kind = getattr(e.kind, "value", e.kind)
+        if str(kind) != "edge":
+            continue
+        role = getattr(e.role, "value", e.role)
+        role = getattr(role, "value", role)
+        contours.append((str(e.handle), str(role)))
+    cov = ExplainCoverage(n_contours=len(contours))
+    for handle, role in contours:
+        if handle in refs:
+            cov.n_referenced += 1
+        cov.by_role[role] = cov.by_role.get(role, 0) + 1
+    return cov
+
+
 def coverage_report(c: Coverage) -> str:
     """人读的覆盖率报告。"""
     out = [
