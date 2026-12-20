@@ -170,6 +170,33 @@ def faces(path: str, fuse: bool = True) -> tuple[Counter, list[dict]]:
     return hist, details
 
 
+def _planes(path: str, fuse: bool = True) -> dict[float, float]:
+    """水平面（法向 ±z）按高度汇总面积：暴露「基准有而重建没有的台阶/台面」。"""
+    from OCC.Core.Bnd import Bnd_Box
+    from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
+    from OCC.Core.BRepBndLib import brepbndlib
+    from OCC.Core.GeomAbs import GeomAbs_Plane
+    from OCC.Core.TopAbs import TopAbs_FACE
+    from OCC.Core.TopExp import TopExp_Explorer
+    shape = _load(path, fuse=fuse)
+    out: dict[float, float] = {}
+    exp = TopExp_Explorer(shape, TopAbs_FACE)
+    while exp.More():
+        face = exp.Current()
+        surf = BRepAdaptor_Surface(face)
+        if surf.GetType() == GeomAbs_Plane:
+            n = surf.Plane().Axis().Direction()
+            if abs(n.Z()) > 0.99:
+                bb = Bnd_Box()
+                brepbndlib.Add(face, bb)
+                _, _, z1, _, _, z2 = bb.Get()
+                if abs(z2 - z1) < 0.05:
+                    key = round((z1 + z2) / 2.0, 1)
+                    out[key] = out.get(key, 0.0) + _area(face)
+        exp.Next()
+    return out
+
+
 def _sig(d: dict) -> str:
     if d["type"] == "Torus":
         return f"R{d['major']:g} r{d['minor']:g}"
@@ -294,6 +321,18 @@ def main(argv: list[str] | None = None) -> int:
             print("   基准未匹配:", _fmt_face(d))
         for d in b_un:
             print("   重建多余  :", _fmt_face(d))
+
+    if "--planes" in flags:
+        gp = _planes(paths[0], fuse=fuse)
+        bp = _planes(paths[1], fuse=fuse)
+        if do_match:
+            # 基准与重建常差一个平移（bracket 是 z+2）：先把基准高度对齐再比
+            gp = {round(z + offset[2], 1): a for z, a in gp.items()}
+        print("\n水平面按高度（面积 mm²；← = 差超过 max(2, 10%)）:")
+        for z in sorted(set(gp) | set(bp)):
+            g, b = gp.get(z, 0.0), bp.get(z, 0.0)
+            flag = "  ←" if abs(g - b) > max(2.0, 0.1 * max(g, b)) else ""
+            print(f"  z={z:6.1f}  基准 {g:9.1f}  重建 {b:9.1f}{flag}")
 
     if "--all" in flags:
         for label, ds in (("基准", gd), ("重建", bd)):
