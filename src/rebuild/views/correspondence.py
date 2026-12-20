@@ -1639,7 +1639,22 @@ def cylinders_from_circles(d: Drawing, frames: dict[str, ViewFrame],
     prof: list[ProfileArc] = []
     idx = _index(d)
     for v in d.views:
-        if v.id not in frames or v.bbox is None:
+        if v.bbox is None:
+            continue
+        if v.id not in frames:
+            # 剖面视图但投影轴/位置未定（MISSING_SECTION_POS 未解）⇒ 里面的圆边没有
+            # 3D 轴解释，不能建圆柱；但**要记账**，不静默丢（20180425 的 V2/V3）。
+            if v.resolved_type == ViewType.SECTION:
+                e2, p2 = _circle_edges_of(d, idx, v)
+                if e2 or p2:
+                    qs.add(Question(
+                        OpenQuestion.UNKNOWN_PROJECTION,
+                        f"{v.id} 是剖面视图但投影轴/位置未定（剖切标记没解出来），"
+                        f"其中 {len(e2) + len(p2)} 条圆/弧没有 3D 轴解释，"
+                        "不建圆柱特征 —— 此处记账，不当没看见",
+                        view=v.id,
+                        evidence=(tuple(h for h, _, _ in e2)
+                                  + tuple(h for h, _ in p2))))
             continue
         f = frames[v.id]
         edges, profile = _circle_edges_of(d, idx, v)
