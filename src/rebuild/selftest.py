@@ -2248,6 +2248,19 @@ def test_pipeline() -> None:
           isinstance(ec, ExplainCoverage) and ec.n_contours == 16
           and ec.n_referenced == 7 and ec.by_role.get("visible") == 16,
           f"{ec.n_referenced}/{ec.n_contours} {ec.by_role}")
+    # ---- v0.6.67: 基体顶边 45° 倒角（合成图 = block_3view + 一条 V2 的 45° 线）----
+    # V2 是 (u=y, v=z)：视图坐标 x = 模型 y + 35。线 (144,0)-(145,1) 对应
+    # 模型 y=109..110（顶面 110）、z=0..1（墙 z=0），c=1mm。
+    rc = rebuild(ROOT / "CAD" / "test_simple" / "block_chamfer.dxf")
+    ch = [f for f in rc.part.features if f.type.value == "chamfer"]
+    check("合成倒角图：识别出 1 个 CHAMFER（distance=1、angle=45）",
+          len(ch) == 1 and ch[0].params["distance"].value == 1.0
+          and ch[0].params["angle_deg"].value == 45.0,
+          str([(f.id, f.params.get("distance").value) for f in ch]))
+    pts = ch[0].params["edges"].value if ch else ()
+    check("倒角的棱上点落在顶边 v 向中点（y=110）",
+          len(pts) == 1 and abs(pts[0].y - 110.0) < 0.01,
+          str([(p.x, p.y, p.z) for p in pts]))
 
     # ---- I5 发射闸门：**类型未定也算拦路**（发射器据此拒绝） ----
     # 这是"知道该拒绝"的硬判据：孔还是凸台没定的特征，radius/depth 却可能是
