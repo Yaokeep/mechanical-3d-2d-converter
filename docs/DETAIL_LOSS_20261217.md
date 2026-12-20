@@ -270,3 +270,9 @@ BSpline 片组合）。按圈/层线的圆角识别器结构性地看不到它�
 通道：识别侧从两圆柱的相贯线与两视图的过渡弧签名判定，发射侧在布尔并之后沿相贯边
 做扫掠球刀（OCC `BRepFilletAPI` 在本项目老问题 IsDone=False，需绕开）。这是下一步
 的主工作项。
+
+**OCC `BRepFilletAPI` 实测复核（v0.6.70）**：在重建实体上找凸台 r12 的 6 个圆柱面
+（35 条棱）与其它面共有的 19 条相贯棱，R3 整批 `Build()` → `IsDone=False`；逐条单棱
+试 → 抛 `Standard_Failure: There are no suitable edges for chamfer or fillet`。
+所以相贯线滚球**不能用 `BRepFilletAPI`**，必须做成显式扫掠球刀（沿相贯线扫一张
+球面/管面工艺体，再与实体布尔）。
