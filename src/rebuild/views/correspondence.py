@@ -1323,6 +1323,84 @@ def _center_in_view(c: Point2, bbox: BBox2 | None,
             and bbox.ymin - tol <= c.y <= bbox.ymax + tol)
 
 
+#: 折线圆判据：闭合环顶点数下限、顶点到质心距离的最大相对偏差。
+#: 下限 40：bracket 剖面图 V3 有个 26 边的 r3 折线环（不是要当圆的圆），
+#: 16 边会把它当真圆、体积 +508 且挂耳盒探针翻红；DR-02 的 Ø24/Ø12 是 109/77 边。
+POLY_CIRCLE_MIN_N = 40
+POLY_CIRCLE_DEV = 0.02
+
+
+def _polygon_circles(d: Drawing, idx: dict[str, Evidence], v: View
+                     ) -> list[tuple[tuple[EvidenceRef, ...], Point2, float]]:
+    """闭合折线近似的圆（v0.6.94）。
+
+    实测 GB 例图 DR-02（STEP→DXF 生成器出的图）：Ø24/Ø12 圆是 110/78 边的
+    LWPOLYLINE（bulge=0，全是 Line2 弦段）⇒ 圆边通道拿不到任何圆/弧，孔一个
+    都认不出。判据：把视图里**可见**的 Line2 按端点拼图，取每个「每点度 2」
+    的闭合环；顶点数 ≥16 且各顶点到质心的距离都落在 r±2% 内 ⇒ 折线圆，
+    圆心=质心、半径=平均半径。
+    """
+    vis = []
+    for h in v.evidence:
+        e = idx.get(h)
+        if (e is not None and e.kind == Kind.EDGE
+                and e.role.value == "visible" and isinstance(e.geom, Line2)):
+            vis.append(e)
+    adj: dict[tuple[float, float], list[tuple[tuple[float, float], EvidenceRef]]] = {}
+    for e in vis:
+        g = e.geom
+        a = (round(g.start.x, 2), round(g.start.y, 2))
+        b = (round(g.end.x, 2), round(g.end.y, 2))
+        if a == b:
+            continue
+        adj.setdefault(a, []).append((b, e.handle))
+        adj.setdefault(b, []).append((a, e.handle))
+    seen: set[tuple[float, float]] = set()
+    out: list[tuple[tuple[EvidenceRef, ...], Point2, float]] = []
+    for s in adj:
+        if s in seen or len(adj[s]) != 2:
+            continue
+        loop = [s]
+        handles: list[EvidenceRef] = []
+        prev = None
+        cur = s
+        ok = True
+        while True:
+            nb = adj[cur]
+            if len(nb) != 2:          # 走进分叉/死端 —— 不是闭合环
+                ok = False
+                break
+            if nb[0][0] != prev:
+                nxt, hnd = nb[0]
+            elif nb[1][0] != prev:
+                nxt, hnd = nb[1]
+            else:
+                ok = False
+                break
+            handles.append(hnd)
+            prev, cur = cur, nxt
+            if cur == s:
+                break
+            if cur in loop or len(loop) > 5000:
+                ok = False
+                break
+            loop.append(cur)
+        seen.update(loop)
+        if not ok:
+            continue
+        n = len(loop)
+        if n < POLY_CIRCLE_MIN_N:
+            continue
+        cx = sum(q[0] for q in loop) / n
+        cy = sum(q[1] for q in loop) / n
+        ds = [math.hypot(q[0] - cx, q[1] - cy) for q in loop]
+        r = sum(ds) / n
+        if r <= 0.0 or max(abs(x - r) for x in ds) > POLY_CIRCLE_DEV * r:
+            continue
+        out.append((tuple(handles), Point2(cx, cy), r))
+    return out
+
+
 def _circle_edges_of(d: Drawing, idx: dict[str, Evidence], v: View
                      ) -> tuple[list[tuple[EvidenceRef, Point3, float]],
                                 list[tuple[EvidenceRef, float]]]:
@@ -1377,6 +1455,10 @@ def _circle_edges_of(d: Drawing, idx: dict[str, Evidence], v: View
             continue
         for handle, _ in items:
             out.append((handle, Point3(c.x, c.y, 0.0), r))
+    for hs, c, r in _polygon_circles(d, idx, v):
+        if not _center_in_view(c, v.bbox):
+            continue
+        out.append((hs[0], Point3(c.x, c.y, 0.0), r))
     return out, rejected
 
 
@@ -1415,6 +1497,11 @@ class _Pair:
 _COLLINEAR_TOL = 0.02
 #: 并线的沿线间隙上限（mm）——与并集量尺同口径（见 ``_MERGE_GAP``）。
 _COLLINEAR_GAP = 0.1
+#: 隐藏线（虚线）的并线间隙上限：虚线本来就是「线段—空隙—线段」画出来的，
+#: 实测 GB 例图 DR-02 的虚线节距 = 2.45 线 + 1.06 空。若按 0.1 的实线间隙去并，
+#: 一对虚线轮廓的"长度"只是其中一截短划（2.45）⇒ 孔深读成 2.45（真值 6 / 14）。
+#: 只对隐藏线放宽到 1.2（可见轮廓线仍按 0.1 —— 可见线断开是两条真棱）。
+_COLLINEAR_HIDDEN_GAP = 1.2
 
 
 def _merge_collinear(items: list[tuple[EvidenceRef, float, float, bool,
@@ -1454,8 +1541,9 @@ def _merge_collinear(items: list[tuple[EvidenceRef, float, float, bool,
             fam = sorted(grp[i:j], key=lambda t: t[4][0])
             cur = [fam[0]]
             hi = fam[0][4][1]
+            gap = _COLLINEAR_GAP if vis else _COLLINEAR_HIDDEN_GAP
             for nxt in fam[1:]:
-                if nxt[4][0] <= hi + _COLLINEAR_GAP:
+                if nxt[4][0] <= hi + gap:
                     cur.append(nxt)
                     hi = max(hi, nxt[4][1])
                 else:
