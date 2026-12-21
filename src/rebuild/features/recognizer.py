@@ -150,13 +150,20 @@ class RecognizeReport:
 # ---- 1) 基体 ----
 
 def _extents(frames) -> dict[str, float]:
-    """各模型轴上的零件总跨度（断裂视图的轴不参与）。"""
+    """各模型轴上的零件总跨度（断裂视图的轴不参与）。
+
+    ⚠ 取**各视图自身跨度的最大值**，不是所有视图 abs 区间的并集（v0.6.95）：
+    不同视图的同一根模型轴，图纸给出的是各自坐标系下的数 —— 布局平移
+    （俯视图画在主视图下方等）会让它们的绝对值错开。实测 GB 例图 DR-01：
+    右视图 y=121.5..133.5、俯视图 y=99.5..111.5（都长 12）—— 并集算出
+    max−min = 34 ⇒ 基体沿 y 拉伸 34（真值 12）。
+    """
     out: dict[str, float] = {}
     for a in "xyz":
         spans = [f.model_span(a) for f in frames.values()]
         spans = [s for s in spans if s is not None]
         if spans:
-            out[a] = max(s[1] for s in spans) - min(s[0] for s in spans)
+            out[a] = max(s[1] - s[0] for s in spans)
     return out
 
 

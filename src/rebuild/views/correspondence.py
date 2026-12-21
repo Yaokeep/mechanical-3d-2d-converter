@@ -398,9 +398,17 @@ def solve_frames(d: Drawing, qs: QuestionList | None = None,
 
     # 模型各轴的范围：谁给的最可信，按"该视图的主方向"优先
     span: dict[str, tuple[float, float]] = {}
-    for axis, prefer in (("x", (ViewType.FRONT, ViewType.TOP)),
-                         ("z", (ViewType.FRONT, ViewType.LEFT)),
-                         ("y", (ViewType.TOP, ViewType.LEFT))):
+    # 首选视图类型没有时（例如投影制未定、视图只能按先验叫成 RIGHT/BOTTOM），
+    # 后面的类型仍能当该轴的基准 —— 否则 span 不设、各视图坐标互不对齐。
+    # 实测 GB 例图 DR-01：V0=RIGHT、V3=BOTTOM（先验命名的备选是 LEFT/TOP），
+    # y 轴没有 TOP/LEFT 可作基准 ⇒ V0 121.5..133.5 与 V3 99.5..111.5 并存 ⇒
+    # 基体长 12 而四孔轴向 121.54..133.46 落在基体之外 ⇒ 孔切了个空（体积 +4%）。
+    for axis, prefer in (("x", (ViewType.FRONT, ViewType.TOP, ViewType.BOTTOM,
+                               ViewType.LEFT, ViewType.RIGHT)),
+                         ("z", (ViewType.FRONT, ViewType.LEFT, ViewType.RIGHT,
+                               ViewType.TOP, ViewType.BOTTOM)),
+                         ("y", (ViewType.TOP, ViewType.LEFT, ViewType.BOTTOM,
+                               ViewType.RIGHT))):
         for want in prefer:
             hit = [v for v in typed if v.resolved_type == want
                    and v.id in axis_of and axis in axis_of[v.id]
@@ -1153,9 +1161,16 @@ def axes_from_centerlines(d: Drawing, frames: dict[str, ViewFrame],
                 ev = tuple(h for _, h in refs)
                 # 交点上正好有圆 ⇒ 半径由图给出（同心组取**最小**者：最内圈
                 # 是孔本体；其余同心圆的声明在圆通道那边各走各的）
+                # 比对**本视图平面内**的两根轴坐标（v0.6.95）：曾写死比 mc.x/origin.x
+                # 与 mc.y/origin.y —— 前视图（u=x,v=z）时 mc.y≡0、origin.y≡0 恒成立
+                # ⇒ "附近的圆"只按 x 过滤，同列的两个孔会被并成一组（取最小半径）。
+                # 实测 GB 例图 DR-01：左上孔的十字轴拿到左下孔的 r4.500280254099222
+                # （差 1e-15）→ 与真圆 r…2235 合并成"备选"⇒ 歧义拦路。
                 near = [(r2, h2) for mc, r2, h2 in circles
-                        if abs(mc.x - origin.x) <= MATCH_TOL
-                        and abs(mc.y - origin.y) <= MATCH_TOL]
+                        if abs(getattr(mc, f.u_axis) - getattr(origin, f.u_axis))
+                        <= MATCH_TOL
+                        and abs(getattr(mc, f.v_axis) - getattr(origin, f.v_axis))
+                        <= MATCH_TOL]
                 note = f"{vid} 十字中心线交点 ⇒ 垂直于该视图的轴"
                 if near:
                     near.sort(key=lambda t: t[0])
@@ -1501,7 +1516,8 @@ _COLLINEAR_GAP = 0.1
 #: 实测 GB 例图 DR-02 的虚线节距 = 2.45 线 + 1.06 空。若按 0.1 的实线间隙去并，
 #: 一对虚线轮廓的"长度"只是其中一截短划（2.45）⇒ 孔深读成 2.45（真值 6 / 14）。
 #: 只对隐藏线放宽到 1.2（可见轮廓线仍按 0.1 —— 可见线断开是两条真棱）。
-_COLLINEAR_HIDDEN_GAP = 1.2
+#: 实测间隙：DR-02 的虚线 1.06、DR-01 的 1.34 ⇒ 取 1.5 覆盖两种画法。
+_COLLINEAR_HIDDEN_GAP = 1.5
 
 
 def _merge_collinear(items: list[tuple[EvidenceRef, float, float, bool,
