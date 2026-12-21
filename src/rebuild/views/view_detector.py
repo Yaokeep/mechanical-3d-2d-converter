@@ -368,7 +368,7 @@ def _sheet_frame(geom: list[Evidence], gap_x: float, gap_y: float
 
 #: 标题栏/明细表识别：贴图框容差（mm）、最小图元数、占框面积上限
 _TITLE_TOL = 2.0
-_TITLE_MIN_ELEMS = 8
+_TITLE_MIN_ELEMS = 6
 _TITLE_MAX_AREA_FRAC = 0.35
 
 
@@ -394,10 +394,13 @@ def _is_title_block(items: list[Evidence], rect: BBox2 | None) -> bool:
     frame_area = (rect.xmax - rect.xmin) * (rect.ymax - rect.ymin)
     if frame_area <= 0 or w * h > _TITLE_MAX_AREA_FRAC * frame_area:
         return False
-    near_left = b.xmin - rect.xmin <= _TITLE_TOL
-    near_right = rect.xmax - b.xmax <= _TITLE_TOL
-    near_bottom = b.ymin - rect.ymin <= _TITLE_TOL
-    near_top = rect.ymax - b.ymax <= _TITLE_TOL
+    # 贴边容差按图幅放大（v0.6.93）：这张 GB 例图的外框量到的是纸边
+    # (0..420×297)，标题栏贴的是内图框（距纸边 5mm）⇒ 固定 2mm 容差判不到。
+    tol = max(_TITLE_TOL, 0.03 * min(rect.xmax - rect.xmin, rect.ymax - rect.ymin))
+    near_left = b.xmin - rect.xmin <= tol
+    near_right = rect.xmax - b.xmax <= tol
+    near_bottom = b.ymin - rect.ymin <= tol
+    near_top = rect.ymax - b.ymax <= tol
     if not ((near_left or near_right) and (near_bottom or near_top)):
         return False
     for e in items:
@@ -405,6 +408,48 @@ def _is_title_block(items: list[Evidence], rect: BBox2 | None) -> bool:
         if eb.xmax - eb.xmin > _FRAME_TOL and eb.ymax - eb.ymin > _FRAME_TOL:
             return False                     # 斜线/弧 —— 表格没有
     return True
+
+
+def _trim_dangling_bbox(d: Drawing, views: list[View]) -> None:
+    """游离短笔画（剖切符号等）不进视图包围盒（v0.6.93）。
+
+    实测 GB 例图 DR-02：主视图轮廓 70×50，两侧各有一条 8mm 的竖直剖切
+    位置线（在 VISIBLE 层、离轮廓 5mm、悬空）→ 包围盒撑成 80×50 →
+    轮廓环跨度覆盖率 0.875 < 0.98 被判"内部子环"弃用 → 基体退回包围盒
+    矩形、孔一个没建。判据：可见直线、长度 ≤ 视图跨度的 25%、两个端点
+    都不落在别的**轮廓类**图元包围盒（±0.5mm）里 ⇒ 游离笔画，只剔出
+    包围盒（evidence 不动，仍可归注释）。剖面线/隐藏线不参与"支撑"。
+    """
+    by_h = {e.handle: e for e in d.evidence}
+    for v in views:
+        if v.bbox is None:
+            continue
+        evs = [by_h[h] for h in v.evidence if h in by_h]
+        span = max(v.bbox.xmax - v.bbox.xmin, v.bbox.ymax - v.bbox.ymin)
+        drop: set[str] = set()
+        for e in evs:
+            g = e.geom
+            if e.role.value != "visible" or g.__class__.__name__ != "Line2":
+                continue
+            if g.length > 0.25 * span:
+                continue
+            near = False
+            for o in evs:
+                if o is e or o.handle in drop or o.role.value not in (
+                        "visible", "hidden", "hatch_boundary"):
+                    continue
+                ob = o.exact_bbox
+                for pt in (g.start, g.end):
+                    if (ob.xmin - 0.5 <= pt.x <= ob.xmax + 0.5
+                            and ob.ymin - 0.5 <= pt.y <= ob.ymax + 0.5):
+                        near = True
+                        break
+                if near:
+                    break
+            if not near:
+                drop.add(e.handle)
+        if drop and len(drop) < len(evs):
+            v.bbox = _bbox_of([e for e in evs if e.handle not in drop])
 
 
 def detect_views(d: Drawing, params: DetectParams | None = None) -> list[View]:
@@ -485,6 +530,7 @@ def detect_views(d: Drawing, params: DetectParams | None = None) -> list[View]:
             evidence=[m.handle for m in members],
             bbox=_bbox_of(members),
         ))
+    _trim_dangling_bbox(d, views)
 
     _assign(d, views, clustered={m.handle for m in geom}, excluded=frame,
             furniture=frame_rect, furniture_zones=zones)

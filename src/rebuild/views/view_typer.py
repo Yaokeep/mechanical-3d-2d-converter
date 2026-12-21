@@ -108,8 +108,11 @@ def _hatched_views(d: Drawing, views: list[View]) -> set[str]:
     by_handle = {e.handle: e for e in d.evidence}
     out: set[str] = set()
     for v in views:
+        # hatch_boundary = HATCH 边界图元；hatch_lines = 按图层约定认出的剖面线
+        # （这张 GB 例图的剖面线是逐条 LINE 放在 HATCH 层上，没有 HATCH 实体）。
         n = sum(1 for h in v.evidence
-                if h in by_handle and by_handle[h].role.value == "hatch_boundary")
+                if h in by_handle and by_handle[h].role.value
+                in ("hatch_boundary", "hatch_lines"))
         if n >= SECTION_HATCH_MIN:
             out.add(v.id)
     return out
