@@ -2691,6 +2691,12 @@ def test_ring() -> None:
           bool(arcs) and all(p[5] - p[4] <= math.radians(10.0) + 1e-9
                              for p in arcs),
           str([round(math.degrees(p[5] - p[4]), 3) for p in arcs]))
+    # 单图元视图 + with_src=True：_split_primitives 的早退也要遵守 (src, prim) 契约
+    # （kromanenko riser 2d 盲测：单弧视图在这儿抛 ValueError 崩了理解层）
+    one = [("L", 0.0, 0.0, 10.0, 0.0)]
+    pair = _rg._split_primitives(one, with_src=True)
+    check("_split_primitives(单图元, with_src=True) 返回 (源下标, 图元) 二元组",
+          pair == [(0, one[0])], repr(pair))
 
     # ②真实锚：D79307-剖面基体轮廓不得含「近整圆伪弧」（发射器口径）
     d79s, _c, _co, rep79s = understand(

@@ -244,6 +244,10 @@ def _split_primitives(prims: list, with_src: bool = False) -> list:
     """
     n = len(prims)
     if n < 2:
+        # with_src=True 的契约是 (源下标, 图元) 二元组 —— 单图元早退也必须照办
+        # （kromanenko riser 2d 盲测：单弧视图在这儿抛 ValueError 崩了理解层）
+        if with_src:
+            return list(enumerate(prims))
         return prims
     bb = []
     for p in prims:
