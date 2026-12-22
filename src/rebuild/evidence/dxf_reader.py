@@ -235,6 +235,53 @@ def read_dxf(path: str | Path) -> Drawing:
             role=Claim(Role.UNKNOWN, "unexpanded:insert", Tier.GUESS, (ref,)),
             layer=e.dxf.layer, linetype="",
         ))
+        # v0.6.96：块引用**展开**成虚拟图元（嵌套块递归）。
+        # 实测国内图纸「法兰盘三视图」：4 个 Ø18 螺栓孔放在 *U6→*U5 两层
+        # 匿名块里，不展开 ⇒ 主视图只剩 r103/r74/r54 三个圆，孔全漏。
+        # 展开后的图元 handle 用 "{insert}#b{k}" —— 块内图元的原始 handle
+        # 在多次插入间会重复，不唯一寻址。
+        for k, sub in enumerate(_expand_insert(e)):
+            subref = EvidenceRef(f"{ref}#b{k}")
+            lay = sub.dxf.layer
+            lt = getattr(sub.dxf, "linetype", "")
+            typ = sub.dxftype()
+            geom = None
+            if typ == "LINE":
+                geom = Line2(Point2(sub.dxf.start.x, sub.dxf.start.y),
+                             Point2(sub.dxf.end.x, sub.dxf.end.y))
+            elif typ == "ARC":
+                geom = Arc2(Point2(sub.dxf.center.x, sub.dxf.center.y),
+                            sub.dxf.radius, _rad(sub.dxf.start_angle),
+                            _rad(sub.dxf.end_angle))
+            elif typ == "CIRCLE":
+                geom = Circle2(Point2(sub.dxf.center.x, sub.dxf.center.y),
+                               sub.dxf.radius)
+            elif typ in ("LWPOLYLINE", "POLYLINE"):
+                for j, s2 in enumerate(sub.virtual_entities()):
+                    if s2.dxftype() == "LINE":
+                        r2 = EvidenceRef(f"{ref}#b{k}.{j}")
+                        role2 = classify_role(lay, lt, r2)
+                        drawing.evidence.append(Evidence(
+                            handle=r2, kind=_kind_of(role2.value),
+                            geom=Line2(Point2(s2.dxf.start.x, s2.dxf.start.y),
+                                       Point2(s2.dxf.end.x, s2.dxf.end.y)),
+                            role=role2, layer=lay, linetype=lt))
+                    elif s2.dxftype() == "ARC":
+                        r2 = EvidenceRef(f"{ref}#b{k}.{j}")
+                        role2 = classify_role(lay, lt, r2)
+                        drawing.evidence.append(Evidence(
+                            handle=r2, kind=_kind_of(role2.value),
+                            geom=Arc2(Point2(s2.dxf.center.x, s2.dxf.center.y),
+                                      s2.dxf.radius,
+                                      _rad(s2.dxf.start_angle),
+                                      _rad(s2.dxf.end_angle)),
+                            role=role2, layer=lay, linetype=lt))
+                continue
+            if geom is not None:
+                role = classify_role(lay, lt, subref)
+                drawing.evidence.append(Evidence(
+                    handle=subref, kind=_kind_of(role.value), geom=geom,
+                    role=role, layer=lay, linetype=lt))
 
     # ---- 文字 ----
     for e in msp.query("TEXT MTEXT"):
@@ -277,6 +324,21 @@ def _sample_curve(e) -> list[Point2]:
         if not out or out[-1].distance_to(q) > 1e-9:
             out.append(q)
     return out
+
+
+def _expand_insert(e, depth: int = 0):
+    """块引用 → 虚拟图元（递归，带插入变换；ezdxf ``virtual_entities`` 负责）。"""
+    if depth > 8:
+        return
+    try:
+        subs = list(e.virtual_entities())
+    except Exception:  # noqa: BLE001 —— 单块坏掉不该毁整张图
+        return
+    for sub in subs:
+        if sub.dxftype() == "INSERT":
+            yield from _expand_insert(sub, depth + 1)
+        else:
+            yield sub
 
 
 def _insert_bbox_geom(e) -> Line2:
