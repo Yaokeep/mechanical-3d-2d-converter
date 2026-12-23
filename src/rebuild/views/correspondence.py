@@ -1873,9 +1873,13 @@ def _circle_to_cylinder(d: Drawing, idx, v: View, f: ViewFrame, frames: dict,
                 conv_w = wf.u_to_model if along == "h" else wf.v_to_model
                 s0, s1 = conv_w(pr.span[0]), conv_w(pr.span[1])
                 span_pairs.append(((min(s0, s1), max(s0, s1)), pr.visible))
-            if best is None or pr.length > best[0].length:
+            # 等长时别让浮点噪声（10.0 vs 10.000000000000002）决定「哪个视图的
+            # 跨度算数」—— 实测法兰盘：V2（bottom，镜像未裁决）的 r9 线对把
+            # 3 个螺栓孔的 span 顶成镜像侧 269.9..279.9（应 259.9..269.9）。
+            # 等长（±1e-6）保 first-seen（views 顺序）；长度显著相差才替换。
+            if best is None or pr.length > best[0].length + 1e-6:
                 best = (pr, w, got)
-            if vbest is None or pr.length > vbest.length:
+            if vbest is None or pr.length > vbest.length + 1e-6:
                 vbest = pr
             if pr.visible:
                 if best_vis is None or pr.length > best_vis.length:

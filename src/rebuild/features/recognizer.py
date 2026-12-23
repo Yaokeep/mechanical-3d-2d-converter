@@ -2385,8 +2385,36 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
         # 疑问挂进清单，消解端（角孔定型/螺纹底孔先验）才有对象可裁
         from .revolve import attach_revolve
         attach_revolve(d, corr, rv, part, rep)
+    _settle_concentric_owned(part, rep)
     rep.conflicts.extend(rep.solved.conflicts)
     return rep
+
+
+def _settle_concentric_owned(part, rep) -> None:
+    """「同一圆心上有 N 条同心圆边」的歧义 —— 若每条圆边的 handle 都已
+
+    各自落进一个**已定型**特征的 evidence（基体/凸台/孔），这个歧义其实已经
+    被特征消化掉了：图纸上的三个同心圆 = 外缘(基体) + 凸台边 + 孔边。
+    实测 GB 例图「法兰盘三视图」：r103→revolve 基体、r74→boss、r54→hole，
+    每个都带自己的圆边证据，但 attach_revolve 的覆盖判据只认
+    「⊆ absorbed」或「⊆ holes」，这一基体+凸台+孔的混合组永远判不过 ⇒ 拦路。
+    """
+    owner: dict[str, Feature] = {}
+    for f in part.features:
+        if f.type.value in ("fillet", "pattern", "chamfer"):
+            continue
+        if not f.type.is_settled:
+            continue
+        for h in f.evidence:
+            owner.setdefault(str(h), f)
+    for q in list(rep.questions.find(OpenQuestion.AMBIGUOUS_FEATURE,
+                                     detail_contains="条同心圆边")):
+        ev = [str(x) for x in q.evidence]
+        if ev and all(e in owner for e in ev):
+            rep.questions.resolve(
+                q, "各圆边已各自成特征（" + "、".join(
+                    f"#{owner[e].id}:{owner[e].type.value}" for e in ev) + "）",
+                "recognize:concentric_owned")
 
 
 __all__ = [
