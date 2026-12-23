@@ -96,7 +96,9 @@ _UNICODE_ESCAPE_RE = re.compile(r"\\U\+([0-9A-Fa-f]{4})")
 
 #: 剖面标签：B—B / A-A / C–C（破折号兼容 U+2014 / U+2013 / ASCII `-`）
 #: 注意**不锚定结尾** —— 这正是旧管线丢掉信息的地方
-_SECTION_LABEL_RE = re.compile(r"^\s*([A-Z])\s*[—–\-]\s*\1")
+# 连字符的写法不止一种：em/en dash、ASCII '-'、**全角－（U+FF0D）**、minus
+# U+2212、U+2010 —— 课设图「中间轴」的剖视标题就是「A－A   2 : 1」全角连字符。
+_SECTION_LABEL_RE = re.compile(r"^\s*([A-Z])\s*[—–\-－−‐]\s*\1")
 
 #: 向视图标题：「c 向」——**按箭头方向投射、位置自由的视图**（GB/T 4458.1
 #: 的"向视图"），**不是**剖视图。YZYX 的「c 向」曾被读成剖面标题，Phase A
