@@ -296,7 +296,10 @@ def _scan(lines: list[AxLine], rset: tuple[float, ...]
 
     # 2. 事件表（全部段端点聚类）
     T = _cluster([x for v in spans.values() for ab in v for x in ab], EVENT_TOL)
-    if len(T) < 4:
+    # 3 个事件 = 两段轴向区间（盘 10 + 凸台 10）—— 够做一次奇偶扫描。
+    # 曾写 < 4：实测 GB 例图「法兰盘三视图」只有 259.9/269.9/279.9 三个事件 ⇒
+    # 回转通道直接 return None，退化成「圆轮廓→按全跨度 20 拉圆柱」的厚盘。
+    if len(T) < 3:
         return None
 
     def snap(x: float) -> float:

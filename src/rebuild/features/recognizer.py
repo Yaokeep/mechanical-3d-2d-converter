@@ -764,12 +764,21 @@ def base_feature(d, corr: CorrespondenceResult, rep: RecognizeReport,
         c = circ.axis.origin
         prof_f = next((f for f in frames.values()
                        if f.p_axis == dir_name), prof_view)
-        f = _revolve_base(dir_name, circ.radius, length,
+        # 圆轮廓的拉伸高度：该圆自己的轴向轮廓对跨度（hint.length）比总跨度小
+        # 时，用它 —— 说明外圆只在那一截上（后面是更小的台阶/凸台）。
+        # 实测 GB 例图「法兰盘三视图」：外圆 r103 的轮廓对只跨 10（盘身厚 10），
+        # 上面还有 r74 凸台再 10；按总跨度 20 拉圆柱会把凸台吞掉（体积 +52%）。
+        rev_len = length
+        if circ.length is not None and 0.0 < circ.length < length - 1e-6:
+            rev_len = circ.length
+        f = _revolve_base(dir_name, circ.radius, rev_len,
                           Point3(c.x, c.y, c.z), ev, prof_f.view_id,
                           "projection:circle_outline")
         rep.notes.append(
             f"基体：轮廓外沿是圆 r{circ.radius:.2f} ⇒ 按**回转体**建"
-            f"（不是包围盒棱柱），沿 {dir_name} 高 {length:.2f}")
+            f"（不是包围盒棱柱），沿 {dir_name} 高 {rev_len:.2f}"
+            + ("" if rev_len == length
+               else f"（取该圆轮廓对跨度 {circ.length:.2f}，总跨度 {length:.2f}）"))
         return f
     origin = ir_point(Point3(0.0, 0.0, 0.0), dir_name, lo1, lo2, t_lo)
     # 轮廓环通道（同 _single_face_base）：提得到真轮廓就用，提不到才退回
