@@ -298,7 +298,41 @@ def read_dxf(path: str | Path) -> Drawing:
     for e in msp.query("DIMENSION"):
         drawing.dimensions.append(_read_dimension(e, new_ref(e)))
 
+    _mark_hatch_families(drawing)
     return drawing
+
+
+def _mark_hatch_families(drawing) -> None:
+    """45°/135° **长**平行线族 ⇒ 剖面线（层名约定之外的几何兜底）。
+
+    实测国内课设图：剖面线画在层 F 上、是一族 45°（大齿轮 135°）平行 LINE，
+    层名不带 hatch 词 ⇒ classify_role 给 visible ⇒ 既污染轮廓环，又让
+    「有没有剖面线」判据（hatch_lines）判不到、剖切种类推不出。
+    判据：同角度（±0.5°）、**长度 ≥1mm** 的可见 Line2 ≥5 条。
+    ⚠ 长度门槛必须有：bracket 的圆弧离散弦里有 20 条 135° 的 0.1mm 碎段，
+    不过滤会把它们误当剖面线（v0.6.100 实测全表红）。
+    """
+    fam: dict[int, list] = {45: [], 135: []}
+    for ev in drawing.evidence:
+        if ev.role.value != "visible" or not isinstance(ev.geom, Line2):
+            continue
+        g = ev.geom
+        if g.length < 1.0:
+            continue
+        dx = g.end.x - g.start.x
+        dy = g.end.y - g.start.y
+        ang = math.degrees(math.atan2(dy, dx)) % 180.0
+        if abs(ang - 45.0) <= 0.5:
+            fam[45].append(ev)
+        elif abs(ang - 135.0) <= 0.5:
+            fam[135].append(ev)
+    mark = {id(ev) for evs in fam.values() if len(evs) >= 5 for ev in evs}
+    if mark:
+        from dataclasses import replace as _dc_replace
+        drawing.evidence = [
+            _dc_replace(ev, role=Claim(Role.HATCH_LINES, "geometry:hatch_family",
+                                       Tier.PROJECTION, (ev.handle,)))
+            if id(ev) in mark else ev for ev in drawing.evidence]
 
 
 def _rad(deg: float) -> float:
