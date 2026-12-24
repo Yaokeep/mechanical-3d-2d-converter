@@ -76,6 +76,11 @@ def classify_role(layer: str, linetype: str, handle: EvidenceRef) -> Claim[Role]
         # 尺寸线层上的几何是**标注的附属**（尺寸界线/箭头），不是零件轮廓：
         # 让它当可见轮廓会污染视图包围盒与轮廓环提取
         return Claim(Role.UNKNOWN, "convention:dim_layer", Tier.CONVENTION, ref)
+    if layer.strip().upper() == "D":
+        # 国内课设图模板（中间轴/大齿轮/下箱体）用单字母图层：D=尺寸标注。
+        # 这些图的尺寸是**炸开的 LINE+TEXT**（不是 DIMENSION 实体），层名又不带
+        # 「尺寸/标注」字样 ⇒ 原来被当 VISIBLE ⇒ 尺寸线把相邻视图连成一簇。
+        return Claim(Role.UNKNOWN, "convention:dim_layer_letter", Tier.CONVENTION, ref)
     if _match(_HATCH_WORDS, layer):
         # 剖面线画成 LINE 的旧式画法（YZYX C—C：24 条 +45° 线，无 HATCH 实体）。
         # 语义同剖面填充本体：「这些线覆盖的区域是材料」——
@@ -298,8 +303,34 @@ def read_dxf(path: str | Path) -> Drawing:
     for e in msp.query("DIMENSION"):
         drawing.dimensions.append(_read_dimension(e, new_ref(e)))
 
+    _resolve_bylayer_linetypes(drawing, doc)
     _mark_hatch_families(drawing)
     return drawing
+
+
+def _resolve_bylayer_linetypes(drawing, doc) -> None:
+    """实体线型 BYLAYER → 图层线型，然后重判角色（kind 跟着角色走）。
+
+    实测国内课设图（中间轴/大齿轮/下箱体）：图层名是单字母（V/H/C/F/D/T/B），
+    实体的 linetype 全是 BYLAYER —— classify_role 拿到的只是 "BYLAYER"，
+    认不出图层表里写着的 H→DASHED、C→CENTER ⇒ 虚线层/中心线层全被当成
+    VISIBLE ⇒ 它们参与视图聚类，把相邻视图连成一簇（视图切不开）。
+    """
+    from dataclasses import replace as _dc_replace
+
+    lt_of = {l.dxf.name: (l.dxf.linetype or "") for l in doc.layers}
+    out = []
+    for e in drawing.evidence:
+        lt = (e.linetype or "").strip()
+        if lt.upper() in ("BYLAYER", "BYBLOCK"):
+            real = lt_of.get(e.layer, "")
+            if real and real.upper() not in ("CONTINUOUS", "BYLAYER", "BYBLOCK"):
+                role = classify_role(e.layer, real, e.handle)
+                if role.value != e.role.value:
+                    e = _dc_replace(e, linetype=real, role=role,
+                                    kind=_kind_of(role.value))
+        out.append(e)
+    drawing.evidence = out
 
 
 def _mark_hatch_families(drawing) -> None:
