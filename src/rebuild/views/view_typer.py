@@ -487,6 +487,31 @@ def _type_without_front(views: list[View], untyped: list[View],
     """
     pairs = [(a, b) for i, a in enumerate(views) for b in views[i + 1:]
              if b in cols[a.id]]
+    if len(pairs) > 1:
+        # 多对「同宽」：例如下箱体 —— 主/俯 一对 523 宽，G—G/H—H 又凑出一对 137 宽。
+        # 不去等"唯一对"：取**面积最大的一对**当 主+俯；**上面那个当主视图**
+        # （第一角布局，俯视图在主视图下方；也符合「最能体现形状的一面当主视图」：
+        # 下箱体的主视图是带 3 个轴承座半圆孔的正面）。
+        a, b = max(pairs, key=lambda ab: (ab[0].bbox.width * ab[0].bbox.height
+                                           + ab[1].bbox.width * ab[1].bbox.height))
+        upper, lower = ((a, b) if _y_center(a.bbox) > _y_center(b.bbox)
+                        else (b, a))
+        if upper in untyped:
+            upper.type = Claim(ViewType.FRONT, "layout:largest_pair_upper_front",
+                               Tier.PRIOR, evidence=tuple(upper.evidence[:1]))
+        if lower in untyped:
+            lower.type = Claim(ViewType.TOP, "layout:largest_pair_upper_front",
+                               Tier.PRIOR, evidence=tuple(lower.evidence[:1]),
+                               alternatives=(ViewType.BOTTOM,))
+        for v in (upper, lower):
+            qs.add(Question(
+                OpenQuestion.AMBIGUOUS_VIEW,
+                f"{upper.id} 与 {lower.id} 是面积最大的一对同宽视图：按「上者为主」"
+                f" 定为主视图 {upper.id} / 俯视图 {lower.id}",
+                view=v.id, evidence=tuple(v.evidence[:1]),
+                candidates=("front", "top", "bottom"),
+            ))
+        return
     if len(pairs) == 1:
         a, b = pairs[0]
         assert a.bbox is not None and b.bbox is not None
