@@ -375,10 +375,24 @@ def _type_by_layout(d: Drawing, qs: QuestionList,
             both = [v for v in untyped if cols[v.id] and rows[v.id]]
             if any(pv in cols[s.id] or pv in rows[s.id]
                    for s in views if s.id in sections) and (pv in both or not both):
-                front = pv
-                front.type = Claim(ViewType.FRONT, "layout:sole_plain_view",
-                                   Tier.CONVENTION,
-                                   evidence=tuple(front.evidence[:1]))
+                # 唯一的非剖视视图若远小于最大的剖视图（「壳体」：V3 19×14 vs
+                # V0 72×57 的 SECTION）⇒ 它多半不是主视图（像局部小图），
+                # 改取面积最大的剖视图当主视图（全剖主视图）。
+                _pa = (pv.bbox.width * pv.bbox.height) if pv.bbox is not None else 0.0
+                _secs = [s for s in views if s.id in sections and s.bbox is not None]
+                _ms = max((s.bbox.width * s.bbox.height for s in _secs), default=0.0)
+                if _ms > 0 and _pa < 0.15 * _ms:
+                    _f = max(_secs, key=lambda s: s.bbox.width * s.bbox.height)
+                    front = _f
+                    front.type = Claim(ViewType.FRONT,
+                                       "layout:largest_section_as_front",
+                                       Tier.PRIOR,
+                                       evidence=tuple(front.evidence[:1]))
+                else:
+                    front = pv
+                    front.type = Claim(ViewType.FRONT, "layout:sole_plain_view",
+                                       Tier.CONVENTION,
+                                       evidence=tuple(front.evidence[:1]))
     if front is None:
         cands = [v for v in untyped if cols[v.id] and rows[v.id]]
         if len(cands) == 1:
