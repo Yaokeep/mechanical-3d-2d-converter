@@ -410,6 +410,12 @@ def _type_by_layout(d: Drawing, qs: QuestionList,
 
     if front is None:
         _type_without_front(views, untyped, cols, qs)
+        # v0.6.104 的「多对同宽选主」分支在 _type_without_front 里只定了
+        # front/top 就返回了，其余视图（零件1 的 V0 侧视、V3/V4 等）一直
+        # UNKNOWN。这里如果已经挑出了主视图，就重跑一遍本函数：此时
+        # front 已存在，会走下面的 for 循环把其它未定性的视图按布局定完。
+        if any(v.resolved_type == ViewType.FRONT for v in d.views):
+            _type_by_layout(d, qs, method)
         return
 
     assert front.bbox is not None
