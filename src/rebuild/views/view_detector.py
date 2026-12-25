@@ -502,6 +502,19 @@ def detect_views(d: Drawing, params: DetectParams | None = None) -> list[View]:
     # ---- 递归 XY 切分 ----
     groups = _xy_cut(list(range(len(geom))), boxes, gap_x, gap_y)
 
+    # 自适应回退：默认间隙把**整张图聚成 1 簇**时，试更小的间隙 —— 实测国内
+    # 课设图「下箱体」视图之间只隔 ~10mm 空白，而 4%×跨度=21mm 的门把它们
+    # 并成了 1 簇（0 特征）。梯度下探到 0.25×gap_frac，一分开就停。
+    if len(groups) == 1 and p.gap_frac > 0.012:
+        for k in (0.5, 0.25):
+            gx2 = max(p.gap_abs, span_x * p.gap_frac * k)
+            gy2 = max(p.gap_abs, span_y * p.gap_frac * k)
+            g2 = _xy_cut(list(range(len(geom))), boxes, gx2, gy2)
+            if len(g2) > 1:
+                groups = g2
+                gap_x, gap_y = gx2, gy2
+                break
+
     # 标题栏/明细表是**框内家具**：贴图框角的轴对齐表格簇不建视图。
     # 它的几何已在 clustered 里，不会在 _assign 里被就近认领；其中的文字与
     # 尺寸由 furniture_zones 一并排除（否则表格文字会污染剖面标题/视图标签）。
