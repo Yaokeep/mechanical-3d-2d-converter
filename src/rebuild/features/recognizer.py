@@ -1129,7 +1129,8 @@ def cylinder_features(corr: CorrespondenceResult, rep: RecognizeReport,
                       no_feature: list[CylinderHint] | None = None,
                       draws_hidden: bool = False,
                       bindings=None,
-                      mats: dict | None = None) -> list[Feature]:
+                      mats: dict | None = None,
+                      section_views: set[str] | None = None) -> list[Feature]:
     """一个 ``CylinderHint`` 一条特征。``skip`` 是基体外轮廓的判据（见上）。
 
     ``no_feature`` 收下"**没有建成特征**的圆"（供 ``_resolve_questions``
@@ -1183,6 +1184,14 @@ def cylinder_features(corr: CorrespondenceResult, rep: RecognizeReport,
             continue
         solid, span_ov = (_rebut_by_section(hint, mats) if mats
                           else (hint.solid, None))
+        if solid is True and section_views:
+            _rv = str(getattr(hint, 'radius_method', '') or '').rsplit(':', 1)[-1]
+            if _rv in section_views:
+                # 剖视图里的可见圆 != 凸台：剖切面把孔壁露出来了，实线也能是孔。
+                # 实测托架 V1 剖视的 4 个同心小圆被 outline_visible 判成 8 个 boss
+                # (还重复) -> X 向发射尺寸 110.28 冲出图纸 84 -> 自检撤回。
+                solid = False
+                rep.notes.append('剖视圆：r%g 来自剖视图 %s -> 不按可见=凸台，判孔' % (hint.radius, _rv))
         if solid != hint.solid:
             rep.notes.append(
                 f"剖面反证：r{hint.radius:g} 在剖视图"
@@ -2253,7 +2262,8 @@ def recognize(d, corr: CorrespondenceResult, conv=None,
     for f in cylinder_features(corr, rep, next_id=next_id, skip=skip,
                                no_feature=no_feature,
                                draws_hidden=draws_hidden, bindings=binds,
-                               mats=mats):
+                               mats=mats,
+                               section_views={v.id for v in d.views if v.is_section}):
         part.add(f)
     # 凸台端面的凸圆角（v0.6.62）：要在 cylinder_features 建出 BOSS 之后才挂得上
     # （bracket 的 R9 环面 = 水平凸台 r12 两端的 R3 端面圆角）。
