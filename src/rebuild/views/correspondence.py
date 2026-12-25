@@ -1867,7 +1867,11 @@ def _circle_to_cylinder(d: Drawing, idx, v: View, f: ViewFrame, frames: dict,
         for pr in _parallel_line_pairs(idx, w, along, 2 * r):
             got = (wf.u_to_model(pr.perp_mid) if perp_axis == wf.u_axis
                    else wf.v_to_model(pr.perp_mid))
-            if abs(got - want) > MATCH_TOL:
+            # 中心对位容差：除名义 MATCH_TOL(0.6) 外，允许 2%·r 的余量。
+            # 实测托架 r19 孔：V1 剖视里 2r 线对在 z=273.5/275.0（孔心 274.25，
+            # 偏 0.75；间距 38.5 也带 0.5 的余量）—— 原来 0.75>0.6 判不中 ⇒
+            # 「找不到配对轮廓」→ 孔深/通孔未定 + hole/boss GUESS。
+            if abs(got - want) > MATCH_TOL + 0.02 * r:
                 continue
             if pr.span[1] > pr.span[0]:
                 conv_w = wf.u_to_model if along == "h" else wf.v_to_model
