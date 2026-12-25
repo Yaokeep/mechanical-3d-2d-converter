@@ -368,8 +368,13 @@ def _type_by_layout(d: Drawing, qs: QuestionList,
                  and _section_marker_of(d, v) is None]
         if len(plain) == 1:
             pv = plain[0]
+            # 若另有「既有列伙伴又有行伙伴」的视图（典型：带剖面线的全剖主视图），
+            # 而这张唯一的非剖视视图只占一边（如托架：V2 只与 V0 长对正、没有
+            # 行伙伴）→ 不能凭“唯一非剖视”把它当主视图。让下面的 both_partners
+            # 分支按布局证据选（成图大赛图：V0=全剖主视图 / V1=右视图 / V2=俯视图）。
+            both = [v for v in untyped if cols[v.id] and rows[v.id]]
             if any(pv in cols[s.id] or pv in rows[s.id]
-                   for s in views if s.id in sections):
+                   for s in views if s.id in sections) and (pv in both or not both):
                 front = pv
                 front.type = Claim(ViewType.FRONT, "layout:sole_plain_view",
                                    Tier.CONVENTION,
