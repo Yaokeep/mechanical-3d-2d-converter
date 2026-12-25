@@ -664,7 +664,14 @@ def _choose_extrude_dir(d, frames, ext: dict[str, float],
     thinnest = min(ext, key=lambda a: ext[a])
     prof = next((f for f in frames.values() if f.p_axis == thinnest), None)
     fill = _ring_fill(d, prof) if prof is not None else None
-    if fill is None or fill > PROFILE_RECT_EPS:
+    # 最薄方向的轮廓视图是「剖视」（派生视图，ring 通道拒收 ⇒ fill=None）时，
+    # 不能就此退回包围盒 —— 另找可用的非剖视轮廓视图（成图大赛「托架」：
+    # 最薄 x=84 的 p=x 视图 V1 是剖视，拿它当基体 → 包围盒；改取 V0 的轮廓）。
+    sec_prof = False
+    if prof is not None and d is not None:      # selftest 里 d=None 的单元调用
+        _pv = next((v for v in d.views if v.id == prof.view_id), None)
+        sec_prof = bool(_pv is not None and _pv.is_section)
+    if (fill is None and not sec_prof) or (fill is not None and fill > PROFILE_RECT_EPS):
         return thinnest, "projection:thinnest_extent", None
     best: tuple[str, float] | None = None
     for vid, f in frames.items():
@@ -678,10 +685,11 @@ def _choose_extrude_dir(d, frames, ext: dict[str, float],
     if best is None:
         return thinnest, "projection:thinnest_extent", None
     f = frames[best[0]]
+    fill_txt = (f"非矩形度 {fill:.3f}" if fill is not None else "剖视/无环")
     rep.notes.append(
         f"基体：最薄方向 {thinnest}（跨度 {ext[thinnest]:.2f}）的轮廓视图 "
-        f"{prof.view_id if prof else '?'} 的环恰好铺满包围盒"
-        f"（非矩形度 {fill:.3f}）—— 该视图没有形状信息，"
+        f"{prof.view_id if prof else '?'} 的环无形状信息"
+        f"（{fill_txt}）—— 该视图没有形状信息，"
         f"改取非矩形度最大的视图 {f.view_id}（{best[1]:.3f}，p={f.p_axis}）"
         f"沿 {f.p_axis} 拉伸 {ext[f.p_axis]:.2f}")
     return f.p_axis, "projection:informative_view", f.view_id
