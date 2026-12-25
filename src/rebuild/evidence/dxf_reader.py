@@ -343,21 +343,29 @@ def _mark_hatch_families(drawing) -> None:
     ⚠ 长度门槛必须有：bracket 的圆弧离散弦里有 20 条 135° 的 0.1mm 碎段，
     不过滤会把它们误当剖面线（v0.6.100 实测全表红）。
     """
-    fam: dict[int, list] = {45: [], 135: []}
+    # 按「层 × 角度」分组，并加**层占比**门：剖面线是那一层的主体；
+    # 光看「45° 长线 ≥5 条」会误伤轮廓层 —— 中间轴 V 层的 9 条斜齿轮齿线、
+    # 大齿轮 V 层的 3 条同样 45°/135°，都是真正的可见轮廓（v0.6.101 审计发现）。
+    fam: dict[tuple[str, int], list] = {}
+    layer_tot: dict[str, int] = {}
     for ev in drawing.evidence:
         if ev.role.value != "visible" or not isinstance(ev.geom, Line2):
             continue
         g = ev.geom
         if g.length < 1.0:
             continue
+        layer_tot[ev.layer] = layer_tot.get(ev.layer, 0) + 1
         dx = g.end.x - g.start.x
         dy = g.end.y - g.start.y
         ang = math.degrees(math.atan2(dy, dx)) % 180.0
         if abs(ang - 45.0) <= 0.5:
-            fam[45].append(ev)
+            fam.setdefault((ev.layer, 45), []).append(ev)
         elif abs(ang - 135.0) <= 0.5:
-            fam[135].append(ev)
-    mark = {id(ev) for evs in fam.values() if len(evs) >= 5 for ev in evs}
+            fam.setdefault((ev.layer, 135), []).append(ev)
+    mark: set[int] = set()
+    for (layer, _ang), evs in fam.items():
+        if len(evs) >= 5 and len(evs) >= 0.25 * layer_tot.get(layer, 1):
+            mark.update(id(ev) for ev in evs)
     if mark:
         from dataclasses import replace as _dc_replace
         drawing.evidence = [

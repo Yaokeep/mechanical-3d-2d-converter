@@ -107,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dims", action="store_true", help="只列尺寸标注")
     ap.add_argument("--texts", action="store_true", help="只列文字解析结果")
     ap.add_argument("--views", action="store_true", help="只列视图分离与定性")
+    ap.add_argument("--layers", action="store_true",
+                    help="图纸预审：逐图层 线型/角色分类（轮廓线/虚线/中心线/剖面线/尺寸线）")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args(argv)
 
@@ -150,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.views:
         print(views_report(drawing, questions))
+        return 0
+
+    if args.layers:
+        from .evidence.layer_audit import audit_report
+        print(audit_report(drawing))
         return 0
 
     print(evidence_report(drawing))
